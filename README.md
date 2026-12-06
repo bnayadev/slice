@@ -26,6 +26,8 @@ The shared display may require a click on **Enable sound** when a phone starts t
 
 A fruit earns one point. A critical cut earns two. Three fruits in one continuous slash earn a three-point combo bonus and brief slow motion. Each additional fruit in that slash earns another bonus point. Frozen fruit slows the action for three seconds. Golden fruit starts a five-second frenzy. The round clock keeps running during both effects and during the 40 ms slice hit-stop. Each mode saves its personal best in this browser’s local storage.
 
+**Time Stop.** Each player has a meter, drawn as a ring around their score in their colour. Every sliced fruit fills it by 1/15 and every combo adds a little more, so it is full after about fifteen fruit. A bomb empties it. When it is full, press A on the phone (Space or the on-screen button when playing on this device) to stop time for three seconds. Fruit, halves, juice, bombs and the round clock freeze, and the screen turns grey-blue. Only the player who stopped time can move. Each fruit they cut is marked with a glowing line but stays whole. When time resumes, every marked fruit bursts at once and scores as one combo: one point per fruit, plus a bonus of three for three fruit and one more for each extra fruit. Touching a frozen bomb still costs the penalty and restarts time at once. From 20 seconds, some waves are crowded: seven or eight fruit packed into one block with bombs hidden between them. In Classic, letting a crowded wave fall costs no life. In `?trailer=1` time stops every 20 seconds over a crowded wave, and the end-of-round replay favours a time stop over any other moment.
+
 ## Run and publish
 
 Serve the repository root with a static file server. For example, with Python installed:

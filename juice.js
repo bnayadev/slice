@@ -62,14 +62,15 @@ export class Lens {
         r:.006+Math.random()**2*.032,life:2.8+Math.random()*1.4,age:0,speed:.012+Math.random()*.045,color});
     }
   }
-  draw(c,w,h,dt){
+  // `tint` replaces every drop's colour (time stop paints the lens frost-blue).
+  draw(c,w,h,dt,tint=null){
     c.save();
     for(const d of this.drops){
       if(d.life<=0)continue;
       d.life-=dt;d.age+=dt;
       if(d.age>.3)d.y+=d.speed*dt*Math.min(1.2,d.age);
       const x=d.x*w,y=d.y*h,r=d.r*Math.min(w,h),tail=Math.min(r*2.6,d.age*d.speed*h*.5);
-      c.globalAlpha=Math.min(.78,Math.max(0,d.life)*.68);c.fillStyle=d.color;c.beginPath();
+      c.globalAlpha=Math.min(.78,Math.max(0,d.life)*.68);c.fillStyle=tint||d.color;c.beginPath();
       c.moveTo(x,y-r-tail);c.bezierCurveTo(x+r*.25,y-r,x+r,y-r*.5,x+r,y);
       c.bezierCurveTo(x+r,y+r*1.45,x-r,y+r*1.25,x-r*.86,y);c.quadraticCurveTo(x-r*.65,y-r*.64,x,y-r-tail);c.fill();
       c.globalAlpha*=.68;c.fillStyle='#fff1db';c.beginPath();c.ellipse(x-r*.35,y-r*.18,r*.13,r*.29,.43,0,Math.PI*2);c.fill();

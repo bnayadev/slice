@@ -2,7 +2,7 @@ import { icon } from './icons.js';
 import { createRoom } from './net.js';
 import { createInput } from './input.js';
 import { createSfx } from './sfx.js';
-import { Aim, MODES, Round } from './round.js';
+import { Aim, MODES, Round, STOP } from './round.js';
 import { placeholders, watchModels } from './models.js';
 import { Dojo } from './scene.js';
 import {Highlight,TrailerBlade} from './cinema.js';
@@ -49,7 +49,10 @@ let mode = 'arcade',
   previous = performance.now();
 let scoreFields = [],
   lastHud = '',
-  finished = null;
+  finished = null,
+  stopClock = 0,
+  stopTicks = 0;
+const PLAY_TEXT = 'Point at the center • B to recenter • A: time stop • Home to pause';
 const phones = () => room.players().filter((r) => r.source === 'phone');
 const soundUnlock = () => sfx.unlock();
 window.addEventListener('pointerdown', soundUnlock, { once: true });
@@ -149,6 +152,7 @@ $('help').onclick = () =>
       'On this device, hold the mouse button or touch the screen and swipe through fruit.',
       'With a phone, scan the room code and enable motion. Aim at the middle and press B to center. Move quickly to slash. The D-pad selects a mode and A starts.',
       'Cut three fruits in one stroke for a combo. Blue fruit slows time and gold fruit starts a frenzy. Avoid bombs.',
+      'Fill the meter, press A: stop time.',
     ],
     [['Got it', closeModal]]
   );
@@ -206,17 +210,25 @@ function start(forceLocal = false) {
   reel=trailer?null:new Highlight();
   for (const p of players) aims.get(p.id)?.settle();
   room.setLocked(true);
-  room.setPhase('play', 'Point at the center • B to recenter • Home to pause');
+  room.setPhase('play', PLAY_TEXT);
+  document.body.classList.remove('timestop');
   $('mode-label').textContent = MODES[mode].toUpperCase();
   $('scores').replaceChildren();
   scoreFields = players.map((p) => {
     const el = document.createElement('b'),
+      meter = document.createElement('span'),
       num = text('span', '0');
     el.style.color = players.length > 1 ? p.color : 'white';
     if (players.length > 1) el.append(text('small', p.name));
-    el.append(num);
+    // The Time Stop meter is a ring around the score, in the player's colour.
+    meter.className = 'meter';
+    meter.dataset.key = p.id === local.id ? 'SPACE' : 'A';
+    meter.style.setProperty('--c', p.color);
+    meter.style.setProperty('--fill', '0');
+    meter.append(num);
+    el.append(meter);
     $('scores').append(el);
-    return { id: p.id, num, shown: 0 };
+    return { id: p.id, num, meter, shown: 0, fill: 0, full: false, active: false };
   });
   lastHud = '';
   hud(0);
@@ -228,6 +240,7 @@ $('start').onclick = () => start();
 $('local-play').onclick = () => start(true);
 function lobby() {
   closeModal();
+  document.body.classList.remove('timestop');
   round = null;
   reel=null;
   pointer = null;
@@ -275,7 +288,7 @@ function resume() {
   phase = beforePause;
   previous = performance.now();
   for (const aim of aims.values()) aim.settle();
-  room.setPhase('play', 'B to recenter • Home to pause');
+  room.setPhase('play', PLAY_TEXT);
 }
 $('pause').onclick = () => pause();
 document.addEventListener('visibilitychange', () => {
@@ -336,8 +349,63 @@ const ctx = {
     else room.vibrate(id, ms);
   },
 };
+function timeStop(id) {
+  if (phase === 'play' && round) round.activateStop(id);
+}
+$('stop-btn').onclick = () => timeStop(local.id);
+// Where the frozen cuts are: the replay frames on their centre.
+function markedFocus() {
+  const marked = round.fruits.filter((f) => f.marked);
+  if (!marked.length) return null;
+  const x = marked.reduce((s, f) => s + f.x, 0) / marked.length,
+    y = marked.reduce((s, f) => s + f.y, 0) / marked.length;
+  const radius = Math.max(...marked.map((f) => Math.hypot(f.x - x, f.y - y) + f.radius)) * 0.75;
+  return { x, y, radius };
+}
 function onRound(event, data) {
   switch (event) {
+    case 'meterFull':
+      sfx.play('ready');
+      ctx.vibrate(data.playerId, 90);
+      if (round.players.length === 1) label('TIME STOP READY', '#bfe9ff');
+      break;
+    case 'stopStart': {
+      const p = round.players.find((q) => q.id === data.playerId);
+      document.body.classList.add('timestop');
+      dojo.frozen = true;
+      stopClock = 0;
+      stopTicks = 0;
+      reel?.hold();
+      sfx.play('stopIn');
+      ctx.vibrate(data.playerId, 120);
+      if (round.players.length > 1) label(p.name, p.color);
+      break;
+    }
+    case 'mark':
+      sfx.play('mark');
+      ctx.vibrate(data.playerId, 18);
+      break;
+    case 'stopEnd': {
+      const focus = data.count ? markedFocus() : null;
+      if (focus) reel?.mark(focus, 2000 + data.count, 'Time stop · ' + data.count + ' fruit');
+      reel?.release();
+      document.body.classList.remove('timestop');
+      dojo.frozen = false;
+      sfx.play('resume');
+      dojo.shake = Math.max(dojo.shake, data.count ? 0.24 : 0.08);
+      $('flash').animate([{ opacity: 0.75, background: '#e4f6ff' }, { opacity: 0, background: '#e4f6ff' }], { duration: 480 });
+      // The other duel blades were frozen in place: snap them to where the phones point now.
+      for (const p of round.players)
+        if (p.id !== data.playerId) {
+          aims.get(p.id)?.settle();
+          round.lift(p.id);
+          dojo.lift(p.id);
+        }
+      break;
+    }
+    case 'crowd':
+      if (round.elapsed < STOP.crowdFrom + 8) label('CROWD!', '#ffe3a6');
+      break;
     case 'spawn':
       dojo.spawn(data);
       if(data.kind==='boss')label('BOSS MELON · 5 HITS','#d5f986');
@@ -352,6 +420,15 @@ function onRound(event, data) {
       label(round.lives + ' ' + (round.lives === 1 ? 'LIFE' : 'LIVES'), '#ff927d');
       break;
     case 'slice':
+      if (data.stop) {
+        // Time resumed: every marked fruit bursts at once, with all its juice.
+        dojo.split(data.f, data.ux, data.uy);
+        dojo.burst(data.f, data.f.def.juice, 22);
+        if (data.count <= 5) dojo.lens.splash(data.f.def.juice, 3);
+        if (data.count <= 3) sfx.play('slice');
+        if (data.count === 1) ctx.vibrate(data.playerId, 140);
+        break;
+      }
       reel?.mark(data.f,data.count,data.count>=3?data.count+'× combo':'Best slice');
       dojo.split(data.f, data.ux, data.uy);
       sfx.play('slice');
@@ -362,7 +439,7 @@ function onRound(event, data) {
       break;
     case 'combo':
       if(data.count===4)dojo.lens.splash(data.f.def.juice,14);
-      label(data.count + '× COMBO', '#6effde');
+      label(data.stop ? 'TIME COMBO ×' + data.count : data.count + '× COMBO', data.stop ? '#bfe9ff' : '#6effde');
       sfx.play('combo', { count: data.count });
       break;
     case 'bossHit':
@@ -410,11 +487,21 @@ function hud(dt) {
     .filter(Boolean)
     .join('    ');
   if ($('effect-status').textContent !== effect) $('effect-status').textContent = effect;
+  const ts = round.timeStop;
   for (const field of scoreFields) {
     field.shown += (round.scores[field.id] - field.shown) * Math.min(1, dt * 15);
     const value = String(Math.round(field.shown));
     if (field.num.textContent !== value) field.num.textContent = value;
+    // While a stop runs, the stopper's ring drains with the time that is left.
+    const active = ts?.playerId === field.id,
+      fill = Math.round((active ? Math.max(0, ts.left / STOP.length) : round.meters[field.id]) * 100) / 100,
+      full = !ts && round.meters[field.id] >= 1;
+    if (fill !== field.fill) field.meter.style.setProperty('--fill', String((field.fill = fill)));
+    if (full !== field.full) field.meter.classList.toggle('full', (field.full = full));
+    if (active !== field.active) field.meter.classList.toggle('active', (field.active = active));
   }
+  const ready = phase === 'play' && !trailer && !ts && round.players[0].id === local.id && round.meters[local.id] >= 1;
+  if ($('stop-btn').hidden === ready) $('stop-btn').hidden = !ready;
 }
 function home() {
   if (modal === 'results' || modal === 'pause') lobby();
@@ -442,6 +529,10 @@ function button(name) {
 }
 input.on('button', ({ playerId, button: name, pressed }) => {
   if (!pressed || !controlsRound(playerId)) return;
+  if (name === 'A' && !modal && phase === 'play') {
+    timeStop(playerId);
+    return;
+  }
   if (name === 'B' && !modal && ['lobby', 'countdown', 'play'].includes(phase)) {
     aims.get(playerId)?.center();
     dojo.trails.delete(playerId);
@@ -459,6 +550,11 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || dialog.open) return;
   if (e.key === 'Escape') {
     home();
+    return;
+  }
+  if (e.code === 'Space' && phase === 'play' && round?.players[0].id === local.id) {
+    e.preventDefault();
+    timeStop(local.id);
     return;
   }
   if (phase === 'lobby' && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
@@ -589,13 +685,28 @@ function frame(stamp) {
   } else if (phase === 'play') {
     round.width = dojo.width;
     sim = round.update(real);
+    if (round.timeStop) {
+      // Soft clock: tick, tock, every half second of frozen time.
+      stopClock += real;
+      const n = Math.floor(stopClock / 0.5);
+      if (n > stopTicks) {
+        stopTicks = n;
+        sfx.play('tick', { tock: n % 2 === 0 });
+      }
+    }
     if(trailer){
       autoBlade.update(round,dt);dojo.panX=.18*Math.sin(round.elapsed*.31);dojo.panY=.09*Math.cos(round.elapsed*.26);
       if(dojo.camera)dojo.camera.position.set(dojo.panX,dojo.panY,16);
     }
+    const frozenFor = round.timeStop?.playerId;
     for (const p of round.players) {
       const a = aims.get(p.id);
       if (!a) continue;
+      if (frozenFor !== undefined && frozenFor !== p.id) {
+        // Duel: only the player who stopped time moves; the others' blades hang where they were.
+        dojo.point(p.id, dojo.coords(a), p.color, false);
+        continue;
+      }
       const from = dojo.coords(a);
       a.step(dt);
       const to = dojo.coords(a);

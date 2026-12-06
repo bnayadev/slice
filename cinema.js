@@ -1,14 +1,18 @@
 // Only sampled scene transforms and references to local meshes/sprites are retained.
-const STEP=1/30, LEAD=1.2, TAIL=.95;
+const STEP=1/30, LEAD=1.2, TAIL=.95, HOLD=5;
 export class Highlight {
-  constructor(){this.time=0;this.next=0;this.recent=[];this.best=null;}
+  constructor(){this.time=0;this.next=0;this.recent=[];this.best=null;this.holdFrom=null;}
+  // A time stop lasts longer than LEAD: keep every frame from just before it until it is marked.
+  hold(){if(this.holdFrom===null)this.holdFrom=this.time-LEAD}
+  release(){this.holdFrom=null}
   sample(dt,capture){
     this.time+=dt;
     if(this.time<this.next)return;
     this.next=this.time+STEP;
     const frame={time:this.time,...capture()};
     this.recent.push(frame);
-    while(this.recent.length>1 && this.recent[1].time<this.time-LEAD)this.recent.shift();
+    const keep=this.holdFrom===null?this.time-LEAD:Math.max(this.time-HOLD,Math.min(this.time-LEAD,this.holdFrom));
+    while(this.recent.length>1 && this.recent[1].time<keep)this.recent.shift();
     if(this.best && this.time<=this.best.at+TAIL+STEP)this.best.frames.push(frame);
     if(!this.best && this.time>.7){
       for(const a of frame.actors.values())if(Math.abs(a.y)<1.7){
@@ -39,6 +43,10 @@ export function framePair(frames,time){
 export class TrailerBlade {
   constructor(){this.path=null;this.wait=.1;this.direction=1}
   update(round,dt){
+    if(!this.path&&round.timeStop){
+      this.wait-=dt;if(this.wait>0)return;
+      if(!this.frozenPath(round))return;
+    }
     if(!this.path){
       this.wait-=dt;if(this.wait>0)return;
       const boss=round.fruits.find(f=>f.kind==='boss'&&f.y>-1.5);
@@ -66,6 +74,23 @@ export class TrailerBlade {
       const to={x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u+Math.sin(Math.PI*u)*.09};
       round.segment('local',this.tip,to,round.elapsed,dt/steps);this.tip=to;
     }
-    if(end===1){this.path=null;this.wait=.22;round.lift('local')}
+    if(end===1){this.path=null;this.wait=round.timeStop?.12:.22;round.lift('local')}
+  }
+  // During a stop nothing moves, so sweep a snake through the frozen fruit, row by row.
+  frozenPath(round){
+    const edge=round.width/2-.3;
+    const live=round.fruits.filter(f=>f.kind!=='bomb'&&f.kind!=='boss'&&Math.abs(f.y)<4.4&&Math.abs(f.x)<edge);
+    let targets=live.filter(f=>!f.marked);
+    if(!targets.length)targets=live.filter(f=>f.marks.length<2);
+    if(!targets.length)return false;
+    targets.sort((a,b)=>b.y-a.y);
+    const rows=[];
+    for(const f of targets){const row=rows.at(-1);if(row&&Math.abs(row[0].y-f.y)<.7)row.push(f);else rows.push([f])}
+    const centers=[];
+    rows.forEach((row,i)=>{row.sort((a,b)=>((i%2?-1:1)*this.direction)*(a.x-b.x));for(const f of row)centers.push({x:f.x,y:f.y})});
+    const first=centers[0],last=centers.at(-1),dir=this.direction;
+    this.path=[{x:first.x-dir*1.1,y:first.y+.3},...centers,{x:last.x+dir*(rows.length%2?1.1:-1.1),y:last.y-.3}];
+    this.duration=.16+.1*centers.length;this.age=0;this.tip=this.path[0];round.lift('local');this.direction*=-1;
+    return true;
   }
 }

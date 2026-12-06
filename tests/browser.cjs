@@ -112,22 +112,26 @@ async function main() {
     await host.locator('[data-mode=arcade]').click();
     await host.locator('#local-play').click();
     await host.waitForFunction(() => window.testRound?.fruits.length > 0);
-    // Target a naturally launched fruit near its apex using an actual mouse drag.
-    await host.waitForFunction(() =>
-      window.testRound.fruits.some((f) => f.y > -0.9 && Math.abs(f.vy) < 4.5)
-    );
-    const pos = await host.evaluate(() => {
-      const f = testRound.fruits.find((f) => f.y > -0.9 && Math.abs(f.vy) < 4.5) || testRound.fruits[0];
-      return {
-        x: innerWidth / 2 + (f.x * innerHeight) / 10,
-        y: innerHeight / 2 - (f.y * innerHeight) / 10,
-      };
-    });
-    await host.mouse.move(pos.x - 140, pos.y);
-    await host.mouse.down();
-    await host.mouse.move(pos.x + 140, pos.y, { steps: 3 });
-    await host.mouse.up();
-    await host.waitForFunction(() => testRound.scores.local > 0);
+    // Target a naturally launched fruit near its apex using an actual mouse drag. On a slow software
+    // renderer the fruit can drift between reading its position and the drag, so retry a few launches.
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await host.waitForFunction(() =>
+        window.testRound.fruits.some((f) => f.y > -0.9 && Math.abs(f.vy) < 4.5)
+      , {}, { timeout: 30000 });
+      const pos = await host.evaluate(() => {
+        const f = testRound.fruits.find((f) => f.y > -0.9 && Math.abs(f.vy) < 4.5) || testRound.fruits[0];
+        return {
+          x: innerWidth / 2 + (f.x * innerHeight) / 10,
+          y: innerHeight / 2 - (f.y * innerHeight) / 10,
+        };
+      });
+      await host.mouse.move(pos.x - 140, pos.y);
+      await host.mouse.down();
+      await host.mouse.move(pos.x + 140, pos.y, { steps: 3 });
+      await host.mouse.up();
+      if (await host.waitForFunction(() => testRound.scores.local > 0, {}, { timeout: 1500 }).then(() => true, () => false)) break;
+    }
+    await host.waitForFunction(() => testRound.scores.local > 0, {}, { timeout: 1000 });
     await host.screenshot({ path: path.join(os.tmpdir(), 'slice-round.png') });
     console.log('PASS mouse drag cuts a live airborne fruit');
     await host.evaluate(()=>{

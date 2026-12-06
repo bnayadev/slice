@@ -1,18 +1,18 @@
 import * as T from 'three';
-import {juice,pieceRotation} from './scene.js';
+import {juice,pieceRotation,markLine,strokeMark} from './scene.js';
 import {cracks} from './juice.js';
 import {framePair} from './cinema.js';
 
 export function snapshot(dojo){
   const actors=new Map(),drops=new Map(),trails=[];
   for(const {f,template} of dojo.objects.values()){
-    actors.set(f.id,{template,x:f.x,y:f.y,z:0,angle:f.angle,r:f.radius,color:juice(f),kind:f.kind,hits:f.hits});
+    actors.set(f.id,{template,x:f.x,y:f.y,z:0,angle:f.angle,r:f.radius,color:juice(f),kind:f.kind,hits:f.hits,marks:f.marked?f.marks.slice():null});
   }
   for(const s of dojo.halves)if(s.life>0)actors.set(s.key,{template:s.template,x:s.x,y:s.y,z:s.z,angle:s.angle,r:s.r,color:s.color,kind:'piece',
     base:s.base,roll:s.roll,rollSpin:s.rollSpin,sign:s.sign,age:s.age||0});
   for(const d of dojo.drops)if(d.life>0)drops.set(d.key,{x:d.x,y:d.y,r:d.r,life:d.life,sprite:d.sprite});
   for(const b of dojo.trails.values())for(const p of b.points)if(p.life>0)trails.push({...p,color:b.color});
-  return {actors,drops,trails};
+  return {actors,drops,trails,stopped:dojo.frozen};
 }
 const mix=(a,b,t)=>a+(b-a)*t;
 export class ReplayView {
@@ -31,7 +31,8 @@ export class ReplayView {
     return [d.w/2+((x-f.x)*Math.cos(this.angle)-z*Math.sin(this.angle))*d.ppu*this.zoom,d.h/2-(y-f.y)*d.ppu*this.zoom];
   }
   draw(dt){
-    this.elapsed+=dt*.52;
+    // Frozen frames hold still, so they play faster than the slow-motion around them.
+    this.elapsed+=dt*(this.stopped?1.7:.52);
     const d=this.dojo,f=this.clip.focus,p=Math.min(1,this.elapsed/Math.max(.001,this.length));
     this.angle=-.48+.97*p;
     this.zoom=Math.max(1.12,Math.min(2.35,d.width/(f.r*4.5)))*(.87+.18*Math.sin(Math.PI*p));
@@ -41,6 +42,7 @@ export class ReplayView {
       d.camera.lookAt(f.x,f.y,0);d.camera.zoom=this.zoom;d.camera.updateProjectionMatrix();d.camera.updateMatrixWorld();
     }
     const [a,b,t]=framePair(this.clip.frames,this.start+this.elapsed),c=d.ctx;
+    if(this.stopped!==!!a.stopped){this.stopped=!!a.stopped;document.body.classList.toggle('timestop',this.stopped)}
     c.clearRect(0,0,d.w,d.h);
     for(const [id,entry] of this.objects)if(!a.actors.has(id)){d.put(entry.template,entry.obj);this.objects.delete(id)}
     for(const [id,v] of a.actors){
@@ -64,6 +66,13 @@ export class ReplayView {
       const next=b.drops.get(key)||v,[x,y]=this.project(mix(v.x,next.x,t),mix(v.y,next.y,t),.2),r=v.r*d.ppu*this.zoom*2;
       c.globalAlpha=Math.min(1,v.life*3);c.drawImage(v.sprite,x-r,y-r,r*2,r*2);
     }
+    for(const v of a.actors.values())if(v.marks){
+      const pulse=.5+.5*Math.sin(this.elapsed*14);
+      for(const m of v.marks){
+        const [x1,y1,x2,y2]=markLine(v.x,v.y,v.r,m),[sx,sy]=this.project(x1,y1,.3),[ex,ey]=this.project(x2,y2,.3);
+        strokeMark(c,sx,sy,ex,ey,Math.max(1,d.ppu*this.zoom*.022),pulse);
+      }
+    }
     c.lineCap='round';
     for(const s of a.trails){
       const [x,y]=this.project(s.x1,s.y1,.3),[tx,ty]=this.project(s.x2,s.y2,.3);
@@ -73,6 +82,7 @@ export class ReplayView {
     c.restore();return this.elapsed>=this.length;
   }
   close(){
+    document.body.classList.remove('timestop');
     for(const {template,obj} of this.objects.values())this.dojo.put(template,obj);
     this.objects.clear();this.dojo.clear();this.dojo.ctx.clearRect(0,0,this.dojo.w,this.dojo.h);
   }

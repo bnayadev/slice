@@ -130,3 +130,146 @@ test('trailer keeps playing past a minute, sweeps combos and bursts a boss every
   events.forEach((at,i)=>assert.ok(Math.abs(at-(i+1)*15)<.05));
   assert.ok(r.scores.local>=4*50);assert.ok(r.bestCombos.local>=4);
 });
+
+import { STOP } from '../round.js';
+const kinds = (events, k) => events.filter(([e]) => e === k);
+test('time stop meter fills from slices and combos, fills in about fifteen fruit, and a bomb empties it', () => {
+  const { r, events } = setup('arcade', () => 0.5);
+  for (let i = 0; i < 14; i++) {
+    place(r, 0);
+    cut(r, -5, 5, 'p1', i);
+  }
+  assert.ok(r.meters.p1 > 0.9 && r.meters.p1 < 1);
+  assert.equal(r.activateStop('p1'), false);
+  place(r, 0);
+  cut(r, -5, 5, 'p1', 20);
+  assert.equal(r.meters.p1, 1);
+  assert.equal(kinds(events, 'meterFull').length, 1);
+  const combo = setup().r;
+  [-2, 0, 2].forEach((x) => place(combo, x));
+  cut(combo);
+  assert.ok(Math.abs(combo.meters.p1 - (3 * STOP.fill + STOP.combo)) < 1e-9);
+  place(r, 0, 'bomb');
+  cut(r, -5, 5, 'p1', 30);
+  assert.equal(r.meters.p1, 0);
+});
+test('time stop freezes the world, marks cuts without slicing, then bursts them as one combo', () => {
+  const { r, events } = setup('arcade', () => 0.5);
+  r.meters.p1 = 1;
+  [-3, -1, 1, 3].forEach((x) => place(r, x));
+  r.fruits.forEach((f) => (f.vy = 4));
+  assert.equal(r.activateStop('p1'), true);
+  assert.equal(r.meters.p1, 0);
+  assert.equal(r.activateStop('p1', true), false);
+  const before = r.fruits.map((f) => [f.x, f.y]);
+  assert.equal(r.update(0.5), 0);
+  assert.deepEqual(r.fruits.map((f) => [f.x, f.y]), before);
+  assert.equal(r.elapsed, 0);
+  cut(r, -5, 0, 'p1', 1);
+  cut(r, 0, 5, 'p1', 1.02);
+  r.segment('p1', { x: 5, y: 0.1 }, { x: -5, y: 0.1 }, 1.1, 0.03);
+  assert.equal(r.fruits.length, 4);
+  assert.equal(r.scores.p1, 0);
+  assert.ok(r.fruits.every((f) => f.marked));
+  assert.equal(r.fruits[0].marks.length, 2);
+  assert.equal(kinds(events, 'slice').length, 0);
+  r.update(2.6);
+  assert.equal(r.timeStop, null);
+  assert.equal(r.fruits.length, 0);
+  const slices = kinds(events, 'slice');
+  assert.equal(slices.length, 4);
+  assert.ok(slices.every(([, d]) => d.stop));
+  const [[, combo]] = kinds(events, 'combo');
+  assert.equal(combo.count, 4);
+  assert.equal(combo.bonus, 4);
+  assert.equal(r.scores.p1, 4 + 4);
+  assert.equal(r.bestCombos.p1, 4);
+  assert.equal(kinds(events, 'stopEnd')[0][1].count, 4);
+  assert.equal(r.meters.p1, 0);
+});
+test('a bomb touched during a stop still counts and snaps time back', () => {
+  const { r, events } = setup('arcade', () => 0.5);
+  r.scores.p1 = 30;
+  place(r, -2);
+  place(r, 2, 'bomb');
+  r.activateStop('p1', true);
+  cut(r);
+  assert.equal(r.scores.p1, 20 + 1);
+  assert.equal(r.timeStop, null);
+  assert.equal(kinds(events, 'bomb').length, 1);
+  assert.equal(r.fruits.length, 0);
+  const classic = setup('classic').r;
+  place(classic, 0, 'bomb');
+  place(classic, 2);
+  classic.activateStop('p1', true);
+  cut(classic);
+  assert.equal(classic.over, true);
+  assert.equal(classic.timeStop, null);
+});
+test('in a duel only the player who stopped time can cut', () => {
+  const { r } = setup('duel');
+  place(r, 0);
+  r.activateStop('p2', true);
+  cut(r, -5, 5, 'p1');
+  assert.equal(r.fruits[0].marked, undefined);
+  assert.equal(r.activateStop('p1', true), false);
+  cut(r, -5, 5, 'p2');
+  assert.equal(r.fruits[0].marked, true);
+  r.update(3.1);
+  assert.deepEqual(r.scores, { p1: 0, p2: 1 });
+});
+test('crowded waves start at twenty seconds: a packed block of fruit with bombs between them', () => {
+  const early = setup('arcade', () => 0.1).r;
+  early.elapsed = 19;
+  early.wave();
+  assert.ok(early.fruits.every((f) => !f.crowd));
+  const { r, events } = setup('arcade', () => 0.1);
+  r.elapsed = 21;
+  r.wave();
+  assert.equal(kinds(events, 'crowd').length, 1);
+  assert.ok(r.fruits.length >= 7 && r.fruits.length <= 8);
+  const bombs = r.fruits.filter((f) => f.kind === 'bomb');
+  assert.ok(bombs.length >= 2);
+  const xs = r.fruits.map((f) => f.x);
+  assert.ok(Math.max(...xs) - Math.min(...xs) < 3.5);
+  assert.ok(new Set(r.fruits.map((f) => f.vy)).size === 1);
+  // Letting a crowd fall costs no life in Classic.
+  const c = setup('classic', () => 0.1).r;
+  c.elapsed = 21;
+  c.wave();
+  assert.ok(c.fruits.length >= 7);
+  c.waveIn = 999;
+  for (let i = 0; i < 400; i++) c.update(0.02);
+  assert.equal(c.fruits.length, 0);
+  assert.equal(c.lives, 3);
+});
+test('trailer stops time every twenty seconds and the blade marks a crowded wave', () => {
+  const events = [];
+  const r = new Round({ mode: 'arcade', players: [{ id: 'local' }], width: 16, catalog: [def], trailer: true, random: () => 0.5,
+    event: (k, d) => events.push([k, d]) });
+  const blade = new TrailerBlade();
+  for (let i = 0; i < 26 * 60; i++) {
+    r.update(1 / 60);
+    blade.update(r, 1 / 60);
+  }
+  const starts = kinds(events, 'stopStart'), ends = kinds(events, 'stopEnd');
+  assert.equal(starts.length, 1);
+  assert.equal(ends.length, 1);
+  assert.ok(ends[0][1].count >= 5, 'marked ' + ends[0][1].count);
+  assert.ok(kinds(events, 'combo').some(([, d]) => d.stop));
+});
+test('highlight holds every frame of a time stop until it is marked', () => {
+  const reel = new Highlight(), f = { x: 0, y: 0, radius: 1 };
+  const tick = () => reel.sample(0.04, () => ({ actors: new Map() }));
+  for (let i = 0; i < 60; i++) tick();
+  reel.hold();
+  const from = reel.time;
+  for (let i = 0; i < 80; i++) tick();
+  reel.mark(f, 2004, 'Time stop');
+  reel.release();
+  for (let i = 0; i < 40; i++) tick();
+  const clip = reel.clip();
+  assert.ok(clip.frames[0].time <= from - 1.1);
+  assert.ok(clip.frames.at(-1).time >= from + 3.2 + 0.9);
+  assert.ok(reel.recent.length < 40);
+});

@@ -7,7 +7,7 @@
 // Every sound is short (under about 1.4 s) and routed through one compressor so stacked
 // sounds (a strike plus a cheer) stay punchy instead of clipping.
 
-export const SFX_NAMES = ['click', 'whoosh', 'swing', 'slice', 'combo', 'bomb', 'end', 'hit', 'strike', 'cheer', 'countdown', 'win', 'fail'];
+export const SFX_NAMES = ['click', 'whoosh', 'swing', 'slice', 'combo', 'bomb', 'end', 'hit', 'strike', 'cheer', 'countdown', 'win', 'fail', 'stopIn', 'tick', 'mark', 'resume', 'ready'];
 
 export function createSfx({ context } = {}) {
   let ctx = context || null;
@@ -142,6 +142,35 @@ export function createSfx({ context } = {}) {
       for (let i = 0; i < 7; i++) {
         noise(c, t + 0.12 + i * 0.13 + Math.random() * 0.06, { type: 'bandpass', from: 1500 + Math.random() * 2500, q: 0.8, dur: 0.05, gain: 0.2, attack: 0.002, offset: Math.random() });
       }
+    },
+    // Time stop: a glassy downward sweep that lands on a low bell.
+    stopIn(c, t) {
+      noise(c, t, { type: 'bandpass', from: 4200, to: 380, q: 2.2, dur: 0.5, gain: 0.7, attack: 0.02 });
+      tone(c, t, { type: 'sine', from: 1320, to: 220, dur: 0.42, gain: 0.32 });
+      for (const [f, g] of [[220, 0.4], [330.5, 0.16], [661, 0.08]])
+        tone(c, t + 0.36, { type: 'sine', from: f, dur: 1.1, gain: g, attack: 0.008 });
+    },
+    // Soft clock tick while time is frozen. { tock: true } is the lower half of the pair.
+    tick(c, t, { tock = false } = {}) {
+      tone(c, t, { type: 'sine', from: tock ? 1180 : 1560, to: tock ? 900 : 1250, dur: 0.035, gain: 0.2, attack: 0.001 });
+      noise(c, t, { type: 'highpass', from: 6000, dur: 0.018, gain: 0.08, attack: 0.001 });
+    },
+    // A frozen cut: a bright, short shimmer instead of a splat.
+    mark(c, t) {
+      const pitch = 0.9 + Math.random() * 0.25;
+      tone(c, t, { type: 'triangle', from: 2350 * pitch, to: 3100 * pitch, dur: 0.12, gain: 0.12 });
+      noise(c, t, { type: 'highpass', from: 5200, to: 8200, dur: 0.08, gain: 0.22, attack: 0.004 });
+    },
+    // Time resumes: a deep reversed whoosh into a sub drop.
+    resume(c, t) {
+      noise(c, t, { type: 'lowpass', from: 180, to: 2600, q: 0.9, dur: 0.32, gain: 1.0, attack: 0.28 });
+      noise(c, t + 0.3, { type: 'lowpass', from: 1800, to: 90, dur: 0.6, gain: 0.9, attack: 0.004 });
+      tone(c, t + 0.3, { type: 'sine', from: 95, to: 34, dur: 0.6, gain: 1.0, attack: 0.004 });
+    },
+    // Meter full: two rising chimes.
+    ready(c, t) {
+      tone(c, t, { type: 'triangle', from: 988, dur: 0.14, gain: 0.2 });
+      tone(c, t + 0.09, { type: 'triangle', from: 1480, dur: 0.24, gain: 0.2 });
     },
     // Beep. Pass { go: true } for the higher, longer final beep.
     countdown(c, t, options) {

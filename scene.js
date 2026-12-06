@@ -4,6 +4,8 @@ import {Lens, cracks, watermelonChunk} from './juice.js';
 const WIDTH = 10,
   TAU = Math.PI * 2;
 const glowColor = { golden: '#ffcf4a', frozen: '#83deff' };
+// Colour of all juice while time is stopped, matching the grey-blue world.
+const FROST = '#9fb8d6';
 export const juice = (f) => glowColor[f.kind] || f.def.juice;
 // Orientation of a flying half: roll about the cut normal, tilt the cut face toward the camera,
 // then align local +X with the separation direction. Chunks without a cut keep a free tumble.
@@ -16,6 +18,29 @@ export function pieceRotation(obj, s) {
   const age = s.age || 0;
   obj.rotation.order = 'ZYX';
   obj.rotation.set(s.roll + age * s.rollSpin, s.sign * Math.min(1.05, age * 2.6), s.base + s.angle * 0.35);
+}
+// A time-stop cut, in world units: the chord of the fruit along the slash, offset along its normal.
+export function markLine(x, y, r, m) {
+  const cx = x - m.uy * m.offset * r,
+    cy = y + m.ux * m.offset * r,
+    half = r * Math.sqrt(1 - m.offset * m.offset) * 1.12;
+  return [cx - m.ux * half, cy - m.uy * half, cx + m.ux * half, cy + m.uy * half];
+}
+// Glowing line drawn over a frozen fruit; `pulse` (0..1) breathes the glow.
+export function strokeMark(c, x1, y1, x2, y2, width, pulse) {
+  c.save();
+  c.lineCap = 'round';
+  c.globalCompositeOperation = 'lighter';
+  for (const [color, w, a] of [['#5fd8ff', 5.5, 0.32 + 0.2 * pulse], ['#bdf3ff', 2.4, 0.85], ['#ffffff', 1, 1]]) {
+    c.globalAlpha = a;
+    c.strokeStyle = color;
+    c.lineWidth = w * width;
+    c.beginPath();
+    c.moveTo(x1, y1);
+    c.lineTo(x2, y2);
+    c.stroke();
+  }
+  c.restore();
 }
 const ring = (count) => Array.from({ length: count }, () => ({ life: 0 }));
 const droplets = new Map();
@@ -70,6 +95,8 @@ export class Dojo {
     this.trails = new Map();
     this.halfIndex = this.dropIndex = this.stainIndex = 0;
     this.time = 0;
+    this.worldTime = 0;
+    this.frozen = false;
     this.shake = 0;
     this.tipVec = new T.Vector3();
     try {
@@ -289,6 +316,7 @@ export class Dojo {
     this.panX=this.panY=0;
     if(this.camera){this.camera.position.set(0,0,16);this.camera.lookAt(0,0,0);this.camera.zoom=1;this.camera.updateProjectionMatrix()}
     this.shake = 0;
+    this.frozen = false;
     this.stage.style.transform = '';
   }
   point(id, p, color, active = true) {
@@ -354,9 +382,10 @@ export class Dojo {
       c.restore();
     }
     for (let i = 0; i < 38; i++) {
-      const x = (i * 197.33 + this.time * (3 + (i % 5))) % this.w,
-        y = (i * 133.7 + 12 * Math.sin(this.time * 0.45 + i)) % this.h;
-      c.fillStyle = 'rgba(255,214,153,' + (0.18 + 0.13 * Math.sin(i + this.time)) + ')';
+      const t = this.worldTime,
+        x = (i * 197.33 + t * (3 + (i % 5))) % this.w,
+        y = (i * 133.7 + 12 * Math.sin(t * 0.45 + i)) % this.h;
+      c.fillStyle = 'rgba(255,214,153,' + (0.18 + 0.13 * Math.sin(i + t)) + ')';
       c.fillRect(x, y, 1.7, 1.7);
     }
   }
@@ -387,9 +416,11 @@ export class Dojo {
       return;
     }
     const c = this.ctx,
-      p = this.ppu;
+      p = this.ppu,
+      flow = animate && !this.frozen ? wallDt : 0;
+    this.worldTime += flow;
     c.clearRect(0, 0, this.w, this.h);
-    this.stainsAndDust(animate ? wallDt : 0);
+    this.stainsAndDust(flow);
     const shake = this.shake * Math.sin(this.time * 180) * p;
     this.stage.style.transform =
       Math.abs(shake) > 0.2 ? 'translate(' + shake + 'px,' + -shake * 0.5 + 'px)' : '';
@@ -429,11 +460,18 @@ export class Dojo {
         c.lineWidth = 2;
         c.beginPath();
         for (let i = 0; i < 7; i++) {
-          const a = (i * TAU) / 7 + this.time * 12;
+          const a = (i * TAU) / 7 + this.worldTime * 12;
           c.moveTo(sparkX, sparkY);
           c.lineTo(sparkX + Math.cos(a) * r * 0.38, sparkY + Math.sin(a) * r * 0.38);
         }
         c.stroke();
+      }
+      if (f.marked) {
+        const pulse = 0.5 + 0.5 * Math.sin(this.time * 9 + f.id);
+        for (const m of f.marks) {
+          const [x1, y1, x2, y2] = markLine(f.x, f.y, f.radius, m);
+          strokeMark(c, this.px(x1), this.py(y1), this.px(x2), this.py(y2), Math.max(1, p * 0.022), pulse);
+        }
       }
     }
     for (const s of this.halves) {
@@ -465,6 +503,7 @@ export class Dojo {
     if (this.renderer) this.renderer.render(this.scene, this.camera);
     c.save();
     c.globalCompositeOperation = 'lighter';
+    const frost = droplet(FROST);
     for (const d of this.drops) {
       if (d.life <= 0) continue;
       d.life -= dt;
@@ -475,7 +514,7 @@ export class Dojo {
         y = this.py(d.y),
         r = d.r * p;
       c.globalAlpha = Math.min(1, Math.max(0, d.life * 3));
-      c.drawImage(d.sprite, x - r * 2, y - r * 2, r * 4, r * 4);
+      c.drawImage(this.frozen ? frost : d.sprite, x - r * 2, y - r * 2, r * 4, r * 4);
     }
     c.restore();
     c.lineCap = 'round';
@@ -513,6 +552,6 @@ export class Dojo {
         c.fillRect(x - 1, y - 1, 2, 2);
       }
     }
-    this.lens.draw(c,this.w,this.h,animate?wallDt:0);
+    this.lens.draw(c,this.w,this.h,flow,this.frozen?FROST:null);
   }
 }

@@ -824,3 +824,122 @@ dialog ul {
 #cinema-title {left:var(--film-edge);padding:9px 12px;letter-spacing:.16em}
 #skip-film {right:var(--film-edge);padding:8px 14px;font-size:12px}
 .cinematic #arena::after {content:"";position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 14vmin #050c1266}
+/* Time Stop meter: a ring around each score, filled in the player's colour. */
+.meter {
+  --fill: 0;
+  --c: #44eed7;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.72em;
+  padding: 0.16em 0.34em;
+  border-radius: 999px;
+}
+.meter::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  background: conic-gradient(from -90deg, var(--c) calc(var(--fill) * 360deg), #ffffff26 0);
+  -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  padding: 4px;
+}
+.meter.full {
+  animation: meter-ready 0.7s ease-in-out infinite alternate;
+}
+.meter.full::after,
+.meter.active::after {
+  content: attr(data-key);
+  position: absolute;
+  left: 50%;
+  bottom: -1.5em;
+  translate: -50% 0;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font: 700 11px var(--mono);
+  letter-spacing: 0.12em;
+  color: #06121a;
+  background: var(--c);
+  white-space: nowrap;
+}
+.meter.active::after {
+  content: 'TIME STOP';
+  color: #e9f7ff;
+  background: #2a4f78;
+}
+@keyframes meter-ready {
+  from { filter: drop-shadow(0 0 2px var(--c)); }
+  to { filter: drop-shadow(0 0 14px var(--c)); }
+}
+.trailer .meter::after {
+  display: none;
+}
+#stop-btn {
+  position: absolute;
+  right: 4%;
+  bottom: max(9%, calc(env(safe-area-inset-bottom) + 24px));
+  padding: 14px 18px;
+  border: 1px solid #9fd8ff;
+  border-radius: 8px;
+  background: #0c2236e6;
+  color: #e9f7ff;
+  font: 900 italic 18px/1 'Arial Black', Arial, sans-serif;
+  letter-spacing: -0.02em;
+  box-shadow: 0 0 22px #5fc8ff70;
+  animation: meter-ready 0.7s ease-in-out infinite alternate;
+  --c: #5fc8ff;
+}
+#stop-btn kbd {
+  margin-left: 6px;
+  font: 700 10px var(--mono);
+  opacity: 0.75;
+}
+@media (pointer: coarse) {
+  #stop-btn kbd { display: none; }
+}
+/* Frozen time: the world turns cool grey-blue; the blade, cuts and HUD keep their colour. */
+#stage {
+  transition: filter 0.35s ease-out;
+}
+.timestop #stage {
+  filter: grayscale(0.82) sepia(0.32) hue-rotate(172deg) saturate(1.5) brightness(0.8) contrast(1.06);
+  transition-duration: 0.12s;
+}
+#stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, #0000 38%, #0b1f3acc 100%);
+  transition: opacity 0.35s;
+}
+.timestop #stage::after {
+  opacity: 1;
+}
+#stopcall {
+  position: absolute;
+  top: 26%;
+  width: 100%;
+  text-align: center;
+  font: italic 1000 clamp(52px, 10vw, 156px) / 1 'Arial Black', Arial, sans-serif;
+  letter-spacing: -0.07em;
+  color: #eef9ff;
+  text-shadow: 0 0 28px #6fc4ff, 0 6px 30px #000;
+  opacity: 0;
+  pointer-events: none;
+}
+.timestop #stopcall {
+  animation: stopcall 1.6s both;
+}
+@keyframes stopcall {
+  0% { opacity: 0; transform: scale(2.4); filter: blur(10px); }
+  11% { opacity: 1; transform: scale(0.93); filter: blur(0); }
+  19%, 68% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.04) translateY(-14px); }
+}
+.cinematic #stop-btn,
+.trailer #stop-btn {
+  display: none;
+}

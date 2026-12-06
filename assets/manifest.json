@@ -1,0 +1,54 @@
+{
+  "fruits": [
+    {
+      "id": "watermelon",
+      "whole": "fruits/watermelon.glb",
+      "halfA": "fruits/watermelon_a.glb",
+      "halfB": "fruits/watermelon_b.glb",
+      "juice": "#e8384f",
+      "radius": 0.16
+    },
+    {
+      "id": "orange",
+      "whole": "fruits/orange.glb",
+      "halfA": "fruits/orange_a.glb",
+      "halfB": "fruits/orange_b.glb",
+      "juice": "#ff9a1f",
+      "radius": 0.04
+    },
+    {
+      "id": "lemon",
+      "whole": "fruits/lemon.glb",
+      "halfA": "fruits/lemon_a.glb",
+      "halfB": "fruits/lemon_b.glb",
+      "juice": "#f7e04a",
+      "radius": 0.042
+    },
+    {
+      "id": "apple",
+      "whole": "fruits/apple.glb",
+      "halfA": "fruits/apple_a.glb",
+      "halfB": "fruits/apple_b.glb",
+      "juice": "#f3e3a6",
+      "radius": 0.042
+    },
+    {
+      "id": "kiwi",
+      "whole": "fruits/kiwi.glb",
+      "halfA": "fruits/kiwi_a.glb",
+      "halfB": "fruits/kiwi_b.glb",
+      "juice": "#8cc63f",
+      "radius": 0.032
+    },
+    {
+      "id": "pineapple",
+      "whole": "fruits/pineapple.glb",
+      "halfA": "fruits/pineapple_a.glb",
+      "halfB": "fruits/pineapple_b.glb",
+      "juice": "#ffd23f",
+      "radius": 0.1
+    }
+  ],
+  "katana": "katana.glb",
+  "bomb": "bomb.glb"
+}

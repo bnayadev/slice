@@ -1,0 +1,80 @@
+﻿<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'sha256-FSVEbb7RGLkbVto5PFz9zM++SGqH3OGcNuiAojsGbWg='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://0.peerjs.com wss://0.peerjs.com; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0b1218" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>SLICE | Controller</title>
+    <link rel="icon" href="./media/mark.svg" />
+    <link rel="stylesheet" href="./remote.css" />
+    <script type="importmap">
+      { "imports": { "peerjs": "./vendor/peerjs-1.5.5.js" } }
+    </script>
+  </head>
+  <body class="sw-remote" data-conn="connecting">
+    <main class="rm-shell">
+      <header class="rm-head">
+        <div class="rm-badge" aria-hidden="true"></div>
+        <div class="rm-who">
+          <strong id="rm-name">P?</strong>
+          <span id="rm-color">Joining…</span>
+        </div>
+        <ol class="rm-leds" id="rm-leds" aria-hidden="true">
+          <li></li>
+          <li></li>
+          <li></li>
+          <li></li>
+        </ol>
+      </header>
+      <p id="rm-status" class="rm-status" data-state="waiting" role="status">Connecting…</p>
+      <div id="rm-share"></div>
+
+      <div class="rm-body">
+        <div class="rm-dpad" id="dpad" role="group" aria-label="D-pad">
+          <i class="up"></i><i class="left"></i><i class="right"></i><i class="down"></i><b></b>
+        </div>
+        <button class="rm-btn rm-a" data-btn="A" aria-label="A button">A</button>
+        <div class="rm-mid">
+          <button class="rm-btn rm-small rm-home" data-btn="home" aria-label="Home">
+            <span></span>
+          </button>
+        </div>
+        <button class="rm-btn rm-b" data-btn="B" aria-label="B recenter">B · Recenter</button>
+      </div>
+      <button id="rm-motion" class="rm-motion" hidden>Motion is off. Tap to enable.</button>
+    </main>
+
+    <div id="rm-gate" class="rm-gate">
+      <div class="rm-gate-card">
+        <span class="rm-wordmark">SLICE</span>
+        <h1>Your phone is the katana.</h1>
+        <p>
+          Point at the middle of the screen and press B to center your blade. Use the D-pad to choose a
+          mode and A to start.
+        </p>
+        <button id="rm-start" class="rm-start">Tap to start</button>
+        <p id="rm-gate-note" class="rm-gate-note" role="status"></p>
+      </div>
+    </div>
+
+    <div id="rm-overlay" class="rm-overlay" hidden>
+      <div class="rm-gate-card">
+        <h2 id="rm-overlay-title">Disconnected</h2>
+        <p id="rm-overlay-text"></p>
+        <button id="rm-reconnect" class="rm-start">Reconnect</button>
+      </div>
+    </div>
+
+    <div class="rm-rotate" aria-hidden="true"><p>Hold your phone upright</p></div>
+    <script type="module" src="./remote.js"></script>
+  </body>
+</html>

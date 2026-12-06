@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en" class="opening">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'sha256-6VW1qE+dikIyny/bGInS/xa8+Jw2zy2RBGLRn5AKK9U='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data: blob: https://0.peerjs.com wss://0.peerjs.com; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#090e13" />
+    <title>SLICE — Motion Arcade</title>
+    <link rel="icon" href="./media/mark.svg" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./vendor/three-0.170.0.js",
+          "cannon-es": "./vendor/cannon-es-0.20.0.js",
+          "peerjs": "./vendor/peerjs-1.5.5.js",
+          "qrcode": "./vendor/qrcode-1.5.4.js"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="bar-inner">
+        <div class="brand">
+          <img src="./media/mark.svg" alt="" /><b>SLICE</b><span class="brand-line"></span
+          ><span class="mono brand-tag">MOTION ARCADE</span>
+        </div>
+        <nav aria-label="Game controls">
+          <button id="help"><i data-icon="help"></i><span>How to play</span></button
+          ><span class="nav-line"></span
+          ><button id="sound" aria-label="Mute sound" title="Mute sound">
+            <i data-icon="volume"></i></button
+          ><button id="fullscreen" title="Toggle fullscreen" aria-label="Toggle fullscreen">
+            <i data-icon="expand"></i>
+          </button>
+        </nav>
+      </div>
+    </header>
+    <main id="lobby" class="shell">
+      <section id="hero" class="hero" aria-label="SLICE title screen">
+        <div id="showcase" aria-hidden="true"></div>
+        <div class="hero-shade"></div>
+        <div class="hero-copy">
+          <div class="kicker"><span></span> FRUIT-SLICING ARCADE</div>
+          <h1 data-word="SLICE">SLICE</h1>
+          <p>Your phone is the katana.</p>
+          <div class="hero-tags">
+            <span><i data-icon="players"></i>1–4 players</span
+            ><span><i data-icon="motion"></i>Motion + touch</span>
+          </div>
+        </div>
+        <div class="hero-index mono"><i></i> DOJO AT NIGHT</div>
+      </section>
+      <div class="lobby-grid">
+        <section class="panel mode-panel" aria-labelledby="modes-title">
+          <div class="panel-head">
+            <h2 id="modes-title"><i data-icon="gamepad"></i>Game mode</h2>
+            <span class="mono faint">SELECT ONE</span>
+          </div>
+          <div id="modes" role="group" aria-label="Game mode">
+            <button class="mode arcade" data-mode="arcade" aria-pressed="true">
+              <span class="mode-icon"><i data-icon="bolt"></i></span><strong>Arcade</strong
+              ><small>60-second rush</small><span class="select-indicator"></span>
+            </button>
+            <button class="mode classic" data-mode="classic" aria-pressed="false">
+              <span class="mode-icon"><i data-icon="heart"></i></span><strong>Classic</strong
+              ><small>Three lives</small><span class="select-indicator"></span>
+            </button>
+            <button class="mode duel" data-mode="duel" aria-pressed="false">
+              <span class="mode-icon"><i data-icon="duel"></i></span><strong>Duel</strong
+              ><small>2–4 players</small><span class="select-indicator"></span>
+            </button>
+          </div>
+          <button id="start" class="primary">
+            <i data-icon="play"></i><span>Start Arcade</span><i data-icon="arrow"></i>
+          </button>
+        </section>
+        <section class="panel pair-panel" aria-labelledby="pair-title">
+          <div class="panel-head">
+            <h2 id="pair-title"><i data-icon="phone"></i>Phone controller</h2>
+            <span class="signal" aria-hidden="true"><b></b><b></b><b></b></span>
+          </div>
+          <div class="pair-content">
+            <a
+              id="pair-link"
+              class="qr-box"
+              aria-label="Open phone controller"
+              target="_blank"
+              rel="noopener"
+              ><img id="qr" alt="Room pairing QR code" hidden
+            /></a>
+            <div>
+              <h3>Scan to connect</h3>
+              <p>
+                Open your phone camera<br class="wide-only" />
+                and scan the QR code.
+              </p>
+              <div id="pair-state" class="pair-state" role="status">Opening room</div>
+              <button id="retry" class="retry" hidden>Retry pairing</button>
+            </div>
+          </div>
+          <button id="local-play" class="local-play">
+            <i data-icon="mouse"></i>Or play on this device<i data-icon="arrow"></i>
+          </button>
+        </section>
+      </div>
+      <footer>
+        <span
+          ><i data-icon="controller"></i><kbd>D-pad</kbd> Select mode <b>·</b> <kbd>A</kbd> Start</span
+        ><span class="mono"><i class="online-dot"></i> <span id="connected">0 CONTROLLERS</span></span>
+      </footer>
+    </main>
+    <div id="arena" hidden>
+      <div id="stage"></div>
+      <canvas id="fx"></canvas>
+      <div class="hud">
+        <div>
+          <small id="mode-label" class="mono"></small>
+          <div id="scores"></div>
+        </div>
+        <div class="hud-right">
+          <b id="clock"></b
+          ><button id="pause" class="icon-button" aria-label="Pause"><i data-icon="pause"></i></button>
+        </div>
+      </div>
+      <div id="effect-status" class="mono"></div>
+      <div id="callout" aria-live="polite"></div>
+      <div id="flash"></div>
+      <span id="cinema-title" class="mono" hidden></span>
+      <button id="skip-film" hidden>Skip</button>
+    </div>
+    <dialog id="dialog">
+      <div class="dialog-head">
+        <span class="kicker" id="dialog-kicker"></span
+        ><button id="dismiss" class="icon-button" aria-label="Close"><i data-icon="close"></i></button>
+      </div>
+      <h2 id="dialog-title"></h2>
+      <div id="dialog-body"></div>
+      <div id="dialog-actions"></div>
+    </dialog>
+    <noscript>Enable JavaScript to play SLICE.</noscript>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

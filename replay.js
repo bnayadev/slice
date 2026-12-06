@@ -1,0 +1,79 @@
+import * as T from 'three';
+import {juice,pieceRotation} from './scene.js';
+import {cracks} from './juice.js';
+import {framePair} from './cinema.js';
+
+export function snapshot(dojo){
+  const actors=new Map(),drops=new Map(),trails=[];
+  for(const {f,template} of dojo.objects.values()){
+    actors.set(f.id,{template,x:f.x,y:f.y,z:0,angle:f.angle,r:f.radius,color:juice(f),kind:f.kind,hits:f.hits});
+  }
+  for(const s of dojo.halves)if(s.life>0)actors.set(s.key,{template:s.template,x:s.x,y:s.y,z:s.z,angle:s.angle,r:s.r,color:s.color,kind:'piece',
+    base:s.base,roll:s.roll,rollSpin:s.rollSpin,sign:s.sign,age:s.age||0});
+  for(const d of dojo.drops)if(d.life>0)drops.set(d.key,{x:d.x,y:d.y,r:d.r,life:d.life,sprite:d.sprite});
+  for(const b of dojo.trails.values())for(const p of b.points)if(p.life>0)trails.push({...p,color:b.color});
+  return {actors,drops,trails};
+}
+const mix=(a,b,t)=>a+(b-a)*t;
+export class ReplayView {
+  constructor(dojo,clip){
+    this.dojo=dojo;this.clip=clip;this.elapsed=0;this.objects=new Map();this.vec=new T.Vector3();
+    dojo.clear();dojo.wallCtx.clearRect(0,0,dojo.w,dojo.h);
+    this.start=clip.frames[0].time;this.length=clip.frames.at(-1).time-this.start;
+  }
+  project(x,y,z=0){
+    const d=this.dojo;
+    if(d.camera){
+      const v=this.vec.set(x,y,z).project(d.camera);
+      return [(v.x+1)*d.w/2,(1-v.y)*d.h/2];
+    }
+    const f=this.clip.focus;
+    return [d.w/2+((x-f.x)*Math.cos(this.angle)-z*Math.sin(this.angle))*d.ppu*this.zoom,d.h/2-(y-f.y)*d.ppu*this.zoom];
+  }
+  draw(dt){
+    this.elapsed+=dt*.52;
+    const d=this.dojo,f=this.clip.focus,p=Math.min(1,this.elapsed/Math.max(.001,this.length));
+    this.angle=-.48+.97*p;
+    this.zoom=Math.max(1.12,Math.min(2.35,d.width/(f.r*4.5)))*(.87+.18*Math.sin(Math.PI*p));
+    if(d.camera){
+      const radius=12;
+      d.camera.position.set(f.x+radius*Math.sin(this.angle),f.y+1.2+Math.sin(p*Math.PI)*.6,radius*Math.cos(this.angle));
+      d.camera.lookAt(f.x,f.y,0);d.camera.zoom=this.zoom;d.camera.updateProjectionMatrix();d.camera.updateMatrixWorld();
+    }
+    const [a,b,t]=framePair(this.clip.frames,this.start+this.elapsed),c=d.ctx;
+    c.clearRect(0,0,d.w,d.h);
+    for(const [id,entry] of this.objects)if(!a.actors.has(id)){d.put(entry.template,entry.obj);this.objects.delete(id)}
+    for(const [id,v] of a.actors){
+      const next=b.actors.get(id)||v, x=mix(v.x,next.x,t),y=mix(v.y,next.y,t),z=mix(v.z,next.z,t),angle=mix(v.angle,next.angle,t);
+      let entry=this.objects.get(id);
+      if(!entry){entry={template:v.template,obj:d.take(v.template)};this.objects.set(id,entry)}
+      const piece=v.kind==='piece';
+      if(entry.obj){
+        entry.obj.position.set(x,y,z);entry.obj.scale.setScalar(v.r);
+        if(piece)pieceRotation(entry.obj,{...v,angle,age:mix(v.age||0,next.age||0,t)});else{entry.obj.rotation.order='XYZ';entry.obj.rotation.set(.22,angle*.8,angle)}
+      }
+      if(!entry.obj||v.hits){
+        const [sx,sy]=this.project(x,y,z),r=v.r*d.ppu*this.zoom;
+        if(!entry.obj)d.ball2d(c,sx,sy,r,v.color,piece);
+        if(v.hits)cracks(c,sx,sy,r,v.hits,angle);
+      }
+    }
+    if(d.renderer)d.renderer.render(d.scene,d.camera);
+    c.save();c.globalCompositeOperation='lighter';
+    for(const [key,v] of a.drops){
+      const next=b.drops.get(key)||v,[x,y]=this.project(mix(v.x,next.x,t),mix(v.y,next.y,t),.2),r=v.r*d.ppu*this.zoom*2;
+      c.globalAlpha=Math.min(1,v.life*3);c.drawImage(v.sprite,x-r,y-r,r*2,r*2);
+    }
+    c.lineCap='round';
+    for(const s of a.trails){
+      const [x,y]=this.project(s.x1,s.y1,.3),[tx,ty]=this.project(s.x2,s.y2,.3);
+      c.globalAlpha=s.life/.15;c.beginPath();c.moveTo(x,y);c.lineTo(tx,ty);
+      c.strokeStyle=s.color;c.lineWidth=7;c.stroke();c.strokeStyle='#fff';c.lineWidth=2;c.stroke();
+    }
+    c.restore();return this.elapsed>=this.length;
+  }
+  close(){
+    for(const {template,obj} of this.objects.values())this.dojo.put(template,obj);
+    this.objects.clear();this.dojo.clear();this.dojo.ctx.clearRect(0,0,this.dojo.w,this.dojo.h);
+  }
+}

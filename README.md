@@ -1,0 +1,88 @@
+# SLICE
+
+SLICE is a 3D fruit-slicing arcade game for a shared screen. Use a phone as a motion controller, or play directly with a mouse or touchscreen. The console and controller are static pages. All artwork, models used as placeholders, and synthesized game sounds are local to this project.
+
+## Play on this device
+
+Open the site, choose **Arcade** or **Classic**, then choose **Or play on this device**. Hold the primary mouse button and drag, or swipe with one finger. Fast strokes cut every fruit along their path. Lift your finger or release the mouse button to start a new stroke.
+
+## Play with phones
+
+1. Open SLICE on the shared display. Scan its QR code with a phone camera.
+2. On the phone, tap **Tap to start** and grant motion permission. Hold the phone upright like a sword handle. Point toward the middle of the display and press **B** to center.
+3. Use the D-pad to choose a mode. Press **A** to start. Turn your wrist to move the blade tip and make a quick stroke through fruit. Press **B** again whenever the aim needs centering.
+4. For **Duel**, pair two to four phones before starting. Each player has a distinct blade color. The console awards each fruit to the first blade it receives crossing it.
+5. The phone’s Home button or the on-screen pause button pauses the round. Press **A** to resume or Home again to return to the lobby. A disconnected player can reload the same controller tab to reclaim their seat.
+
+The shared display may require a click on **Enable sound** when a phone starts the first round. Haptic feedback depends on the phone’s browser. The D-pad and A work on a desktop controller page with arrows and Space. B recenters and H acts as Home.
+
+## Rules
+
+| Mode | Round | Bomb |
+| --- | --- | --- |
+| Arcade | Score as much as possible in 60 seconds | Lose 10 points, down to zero |
+| Classic | Start with three lives. Each missed fruit costs one | Ends the round |
+| Duel | Compete for the same fruit for 60 seconds. Ties are allowed | The player who hit it loses 10 points, down to zero |
+
+A fruit earns one point. A critical cut earns two. Three fruits in one continuous slash earn a three-point combo bonus and brief slow motion. Each additional fruit in that slash earns another bonus point. Frozen fruit slows the action for three seconds. Golden fruit starts a five-second frenzy. The round clock keeps running during both effects and during the 40 ms slice hit-stop. Each mode saves its personal best in this browser’s local storage.
+
+## Run and publish
+
+Serve the repository root with a static file server. For example, with Python installed:
+
+```sh
+python -m http.server 8080
+```
+
+Open `http://localhost:8080/` for local play. Phone motion needs a secure context. Use an HTTPS address reachable from the phone for pairing, such as the published GitHub Pages site. A QR code created on localhost points back to the scanning device.
+
+The repository root is the GitHub Pages publish directory. It includes `index.html`, `remote.html`, `.nojekyll`, local ES modules and versioned libraries. No build step, application server, account, or API key is required. Paths are relative so repository subpaths work.
+
+Pairing uses the public PeerJS signaling service and browser WebRTC data channels. The generated QR code carries a fresh 80-bit room code. Pairing needs internet access and a network that permits WebRTC. Local mouse and touch play remain available when signaling is offline. The console validates input, rate-limits connections and messages, locks the roster during play, and assigns identities and colors locally. Both pages use a Content Security Policy.
+
+## Models
+
+Every model in `assets/` is built in code by the Blender scripts in `tools/blender/`. Shapes, procedural textures (noise, gradients, bumps) baked to 512 px JPEGs, halves, GLB export and `assets/manifest.json` are all generated. Nothing is downloaded. Rebuild with Blender 5.x (one process at a time):
+
+```sh
+blender -b --factory-startup --python tools/blender/build_all.py
+blender -b --factory-startup --python tools/blender/render_preview.py   # assets/preview.png
+python tools/blender/check_glb.py                                       # size, triangles, JPEG-only, no extensions
+```
+
+Conventions (glTF, +Y up, 1 unit = 1 m):
+
+- Each fruit has a whole model and two halves cut on the plane x = 0. Half A is the −X side, with its cut face looking +X. Half B is the +X side, with its cut face looking −X. The halves keep the whole fruit's origin, the centre of the fruit body, so they line up with it exactly.
+- Stem axes: apple and pineapple +Y; watermelon long axis Z; orange, lemon and kiwi X (so their cut shows the segment wheel or seed ring). Stems, leaves and crown blades are not cut: each goes whole to the half that holds its centre.
+- The katana points +Y with the cutting edge toward +X and the flats facing ±Z, with its origin at the bounding-box centre. The bomb's origin is the sphere centre, with the fuse on top.
+- `radius` in the manifest is the real radius in metres. `models.js` maps it to the 10-unit playfield (0.38 + 1.6 × r, so a kiwi stays hittable and a watermelon stays big). It scales each model so that radius becomes one unit. When the slice happens, `scene.js` aligns local +X with the normal of the slash, so the halves separate across the blade and turn their cut faces toward the camera.
+- Every GLB has 2–6k triangles and is under 400 KB, with no compression extensions.
+
+Until the manifest loads, SLICE uses textured sphere placeholders with the same half convention. It retries every eight seconds. The title cinematic waits up to 1.6 s for the real models.
+
+## Verification
+
+Run the simulation tests with Node 22 or newer:
+
+```sh
+npm test
+```
+
+For the browser harness, install Chrome and the development dependencies:
+
+```sh
+npm install
+npm run test:browser
+```
+
+The harness starts a loopback-only server and signaling broker, opens the shipped console and phone pages, and uses actual WebRTC data channels. It drives a mouse through an airborne fruit, dispatches touch and orientation events, checks independent Duel scores, vibration messages, reconnects, results, and late model loading. It serves its glTF fixture from memory. Screenshots are written to the operating system’s temporary directory. `SLICE_BROWSER=msedge` selects Edge. Set `SLICE_HARDWARE=1` to use the browser’s default graphics driver for the short frame-rate sample.
+
+Before filming, check iOS Safari and Android Chrome motion permission, aim direction, centering, responsiveness, Android vibration, and multi-phone latency on the intended Wi-Fi. Measure the 60 fps target on the filming laptop with the final models and display resolution.
+
+## Code map
+
+- `app.js` connects the lobby, HUD, countdown, scores, controllers, and round lifecycle.
+- `round.js` implements throws, scoring, stroke intersections, and smoothed aiming.
+- `scene.js` renders the katana, playfield, fruit, and pooled slice effects. `models.js` builds the placeholders and loads the manifest.
+- `net.js`, `input.js`, `remote.html`, `remote.js`, `shared.js`, `swing.js`, and `sfx.js` adapt the SWING platform. Libraries are vendored in `vendor/`.
+- `media/` holds SLICE’s original dojo artwork and brand mark. The Blender pipeline owns `assets/` and `tools/blender/`.

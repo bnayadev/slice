@@ -1,0 +1,14 @@
+{
+  "name": "slice-motion-arcade",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/round.test.js",
+    "test:browser": "node tests/browser.cjs"
+  },
+  "devDependencies": {
+    "express": "4.21.2",
+    "peer": "1.0.2",
+    "playwright-core": "1.55.0"
+  }
+}

@@ -307,13 +307,15 @@ function onMotion(event) {
 }
 
 function onOrientation(event) {
-  const round = (v) => (Number.isFinite(v) ? Math.round(v * 10) / 10 : 0);
+  const round = (v) => (Number.isFinite(v) ? Math.round(v * 50) / 50 : 0);
   if (![event.alpha, event.beta].every(Number.isFinite)) return;
   motionReady = true;
   motionBadge.hidden = true;
-  if (event.timeStamp - lastMotionSent < 32 || (conn?.dataChannel?.bufferedAmount ?? 0) > 4096) return;
+  // Send every sensor reading the phone gives (capped near 100 Hz, inside the console's flood limit),
+  // stamped with when it was measured so the console can space them correctly.
+  if (event.timeStamp - lastMotionSent < 9.5 || (conn?.dataChannel?.bufferedAmount ?? 0) > 4096) return;
   lastMotionSent = event.timeStamp;
-  send({ type: 'motion', alpha: round(event.alpha), beta: round(event.beta), gamma: round(event.gamma), ...acceleration });
+  send({ type: 'motion', alpha: round(event.alpha), beta: round(event.beta), gamma: round(event.gamma), ...acceleration, t: Math.round(event.timeStamp * 10) / 10 });
 }
 
 function showMotionBadge(text) {

@@ -4,7 +4,7 @@
 //   { type: 'hello', clientId }                          first message; claims or reclaims a slot
 //   { type: 'button', button, pressed }                  A B up down left right plus minus home
 //   { type: 'swing', speed, direction: {x,y,z} }         discrete swing, detected on the phone
-//   { type: 'motion', alpha, beta, gamma, ax, ay, az }   orientation + linear acceleration, ~30 Hz
+//   { type: 'motion', alpha, beta, gamma, ax, ay, az }   orientation + linear acceleration + phone time t (ms), up to ~100 Hz
 //   { type: 'ping' } / { type: 'bye' }                   keep-alive / page closing
 // Console -> phone:
 //   { type: 'welcome', player: { id, name, color, colorName, index }, clientId? }   clientId only if the phone must switch to a new one
@@ -26,7 +26,7 @@ const LIMITS = {
   helloTimeout: 5000,     // ms a new connection has to say hello before it is dropped (it never gets a seat for free)
   maxPending: 6,          // connections that have not said hello yet
   maxConnections: 16,     // everything open at once: seated phones, pending, and rejected ones saying goodbye
-  messagesPerSecond: 150, // a real phone sends about 40; the rest is flood
+  messagesPerSecond: 150, // a real phone sends up to about 105 (motion is capped near 100 Hz); the rest is flood
   strikes: 3,             // consecutive seconds over the limit before the connection is cut
 };
 const SILENCE_LIMIT = 9000;

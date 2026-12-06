@@ -1,8 +1,72 @@
+import { OneEuro } from './blade.js';
 // World units are independent of the display. The visible playfield is ten units tall.
 export const MODES = { arcade: 'Arcade', classic: 'Classic', duel: 'Duel' };
 export const LIMIT = 10;
 // Time Stop: about fifteen slices fill the meter; a stop lasts three seconds of real time.
 export const STOP = { fill: 1 / 15, combo: 0.04, length: 3, crowdFrom: 20, trailerEvery: 20 };
+// The screen bottom is y = -5. A fruit leaves play only once its whole model is below it.
+const BOTTOM = -5.3;
+// How far the drawn model reaches from the centre, in radii (crowns, stems, long lemons).
+const reachOf = (f) => (f.kind === 'bomb' ? 1.6 : f.def?.reach || 1);
+// The fruit's silhouette as drawn: its hull points (fruit space, in radii) rotated exactly like the
+// renderer's Euler XYZ (0.22, angle * 0.8, angle), then flattened onto the screen and wrapped in a
+// convex hull. Cached until the fruit moves.
+export function outline(f) {
+  const hull = f.def?.hull;
+  if (!hull || f.kind === 'bomb' || f.kind === 'boss') return null;
+  if (f.outline && f.outlineKey === f.x + ',' + f.y + ',' + f.angle + ',' + f.radius) return f.outline;
+  const sa = Math.sin(0.22), ca = Math.cos(0.22), sb = Math.sin(f.angle * 0.8), cb = Math.cos(f.angle * 0.8),
+    sc = Math.sin(f.angle), cc = Math.cos(f.angle);
+  const pts = hull.map(([x, y, z]) => {
+    const x1 = x * cc - y * sc, y1 = x * sc + y * cc;
+    const x2 = x1 * cb + z * sb, z2 = -x1 * sb + z * cb;
+    return [f.x + x2 * f.radius, f.y + (y1 * ca - z2 * sa) * f.radius];
+  });
+  f.outline = convexHull(pts);
+  f.outlineKey = f.x + ',' + f.y + ',' + f.angle + ',' + f.radius;
+  return f.outline;
+}
+function convexHull(pts) {
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower = [], upper = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower.at(-2), lower.at(-1), p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper.at(-2), upper.at(-1), p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  return lower.slice(0, -1).concat(upper.slice(0, -1));
+}
+function inside(poly, x, y) {
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [ax, ay] = poly[j], [bx, by] = poly[i];
+    if ((bx - ax) * (y - ay) - (by - ay) * (x - ax) < 0) return false;
+  }
+  return poly.length > 2;
+}
+function crosses(ax, ay, bx, by, cx, cy, dx, dy) {
+  const d1 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax), d2 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);
+  const d3 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx), d4 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
+  return d1 * d2 <= 0 && d3 * d4 <= 0;
+}
+// Does the blade segment from -> to touch the fruit anywhere on its drawn model?
+export function touches(f, from, to) {
+  const dx = to.x - from.x, dy = to.y - from.y, len2 = dx * dx + dy * dy || 1e-12;
+  const t = Math.max(0, Math.min(1, ((f.x - from.x) * dx + (f.y - from.y) * dy) / len2));
+  const d = Math.hypot(f.x - from.x - t * dx, f.y - from.y - t * dy);
+  if (d <= f.radius) return true;
+  if (d > f.radius * reachOf(f)) return false;
+  const poly = outline(f);
+  if (!poly) return false;
+  if (inside(poly, from.x, from.y) || inside(poly, to.x, to.y)) return true;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++)
+    if (crosses(from.x, from.y, to.x, to.y, poly[j][0], poly[j][1], poly[i][0], poly[i][1])) return true;
+  return false;
+}
 export class Round {
   constructor({ mode, players, width, catalog, melon, trailer = false, event = () => {}, random = Math.random }) {
     this.mode = mode;
@@ -20,6 +84,8 @@ export class Round {
     this.fruits = [];
     this.strokes = new Map();
     this.serial = 0;
+    this.waveSerial = 0;
+    this.lostWaves = new Set();
     this.elapsed = 0;
     this.lives = 3;
     this.waveIn = 0.1;
@@ -69,6 +135,7 @@ export class Round {
     for (const f of marked) {
       this.fruits.splice(this.fruits.indexOf(f), 1);
       f.marked = false;
+      f.sliced = true;
       const critical = this.random() < 0.1;
       this.scores[playerId] += critical ? 2 : 1;
       if (f.kind === 'frozen') this.freeze = 3;
@@ -135,6 +202,7 @@ export class Round {
     const r = this.random,
       width = this.width;
     const max = Math.min(5, 2 + Math.floor(this.elapsed / 12));
+    const wave = ++this.waveSerial;
     const count = Math.min(LIMIT - this.fruits.length, this.trailer ? 4 + Math.floor(r()*2) : this.frenzy > 0 ? 5 : 1 + Math.floor(r() * max));
     const center = (r() - 0.5) * width * 0.55;
     const speed = 10.5 + r() * 1.8;
@@ -167,6 +235,7 @@ export class Round {
         vy: speed + r() * 0.6,
         angle: r() * 6,
         spin: (r() - 0.5) * 4,
+        wave,
       };
       this.fruits.push(f);
       this.event('spawn', f);
@@ -218,6 +287,7 @@ export class Round {
     // The trailer clears the air before each scheduled crowd so the whole cluster fits.
     const hold = this.trailer && !this.crowdQueued && this.elapsed > this.nextStop - 2.6;
     if (this.waveIn <= 0 && !hold) this.wave();
+    let lostThisStep = false;
     for (let i = this.fruits.length - 1; i >= 0; i--) {
       const f = this.fruits[i];
       if(f.kind==='boss'){
@@ -232,17 +302,25 @@ export class Round {
       f.y += f.vy * dt;
       f.vy -= 8.9 * dt;
       f.angle += f.spin * dt;
-      if (f.y >= -6.1 || f.vy >= 0) continue;
+      if (f.vy >= 0 || f.y + f.radius * reachOf(f) >= BOTTOM) continue;
       this.fruits.splice(i, 1);
       this.event('remove', f);
-      // Crowded waves are optional risk: letting them fall costs no life.
-      if (this.mode === 'classic' && f.kind !== 'bomb' && !f.crowd) {
-        this.lives--;
-        this.event('miss', f);
-        if (!this.lives) {
-          this.finish('Three fruits missed');
-          break;
-        }
+      // Crowded waves are optional risk: letting them fall costs no life. A sliced fruit is never
+      // missed, and one event (a wave falling together, or several fruit in one step) costs one life.
+      if (this.mode !== 'classic' || f.kind === 'bomb' || f.crowd || f.sliced) continue;
+      const key = f.wave ?? 'fruit' + f.id;
+      if (lostThisStep || this.lostWaves.has(key)) {
+        this.lostWaves.add(key);
+        continue;
+      }
+      lostThisStep = true;
+      this.lostWaves.add(key);
+      if (this.lostWaves.size > 64) this.lostWaves.delete(this.lostWaves.values().next().value);
+      this.lives--;
+      this.event('miss', f);
+      if (!this.lives) {
+        this.finish('Three fruits missed');
+        break;
       }
     }
     return dt;
@@ -277,7 +355,7 @@ export class Round {
         0,
         Math.min(1, ((f.x - from.x) * dx + (f.y - from.y) * dy) / (length * length))
       );
-      if (Math.hypot(f.x - from.x - t * dx, f.y - from.y - t * dy) <= f.radius) hits.push({ f, t });
+      if (touches(f, from, to)) hits.push({ f, t });
     }
     hits.sort((a, b) => a.t - b.t);
     for (const { f } of hits) {
@@ -308,7 +386,10 @@ export class Round {
         this.event('mark', { f, playerId, ux, uy, count: ts.marked });
         continue;
       }
-      this.fruits.splice(this.fruits.indexOf(f), 1);
+      const index = this.fruits.indexOf(f);
+      if (index < 0) continue;
+      this.fruits.splice(index, 1);
+      f.sliced = true;
       if (f.kind === 'bomb') {
         this.scores[playerId] = Math.max(0, this.scores[playerId] - 10);
         this.meters[playerId] = 0;
@@ -352,31 +433,84 @@ export class Round {
     }
   }
 }
+// Phone aim. Packets carry the phone's own timestamp; each is One Euro filtered, mapped onto this
+// console's clock, and the blade is shown a little behind real time (one packet interval plus the
+// observed jitter) so every frame falls between two packets and moves smoothly even when packets
+// arrive late or bunched. When the next packet is late, the blade coasts briefly, then holds.
+const clock = () => performance.now() / 1000;
 export class Aim {
   constructor() {
     this.origin = null;
     this.sample = null;
     this.x = this.y = this.tx = this.ty = 0.5;
+    this.fx = new OneEuro();
+    this.fy = new OneEuro();
+    this.packets = [];
+    this.offset = null;
+    this.jitter = 0.004;
+    this.interval = 1 / 60;
   }
   center() {
     this.origin = this.sample;
     this.x = this.y = this.tx = this.ty = 0.5;
+    this.fx.reset();
+    this.fy.reset();
+    this.packets.length = 0;
   }
   settle() {
-    this.x = this.tx;
-    this.y = this.ty;
+    const last = this.packets.at(-1);
+    this.x = last ? last.x : this.tx;
+    this.y = last ? last.y : this.ty;
+    if (last) this.packets = [last];
   }
-  read(sample) {
+  read(sample, now = clock()) {
     this.sample = sample;
     if (!this.origin) this.center();
     const delta = (a, b) => ((a - b + 540) % 360) - 180;
     const bound = (v) => Math.max(0.012, Math.min(0.988, v));
     this.tx = bound(0.5 - delta(sample.alpha, this.origin.alpha) / 64);
     this.ty = bound(0.5 - delta(sample.beta, this.origin.beta) / 52);
+    const t = Number.isFinite(sample.t) ? sample.t / 1000 : now,
+      lag = now - t;
+    // The smallest lag seen is the clock offset; slow drift upward follows clock skew.
+    if (this.offset === null || lag < this.offset) this.offset = lag;
+    else this.offset += (lag - this.offset) * 0.004;
+    this.jitter += (Math.min(0.08, lag - this.offset) - this.jitter) * 0.06;
+    const at = t + this.offset,
+      prev = this.packets.at(-1);
+    if (prev && at <= prev.t) return;
+    if (prev) this.interval += (Math.min(0.1, at - prev.t) - this.interval) * 0.1;
+    this.packets.push({ t: at, x: this.fx.filter(this.tx, t), y: this.fy.filter(this.ty, t) });
+    if (this.packets.length > 16) this.packets.shift();
   }
-  step(dt) {
-    const k = 1 - Math.exp(-24 * dt);
-    this.x += (this.tx - this.x) * k;
-    this.y += (this.ty - this.y) * k;
+  step(dt, now = clock()) {
+    const p = this.packets;
+    if (!p.length) {
+      const k = 1 - Math.exp(-24 * dt);
+      this.x += (this.tx - this.x) * k;
+      this.y += (this.ty - this.y) * k;
+      return;
+    }
+    const at = now - Math.min(0.06, Math.max(0.008, this.interval + 2 * this.jitter)),
+      last = p.at(-1);
+    let x, y;
+    if (at <= p[0].t) ({ x, y } = p[0]);
+    else if (at >= last.t) {
+      const prev = p.at(-2),
+        ahead = Math.min(at - last.t, 0.035);
+      const span = prev ? last.t - prev.t : 0;
+      x = last.x + (span > 0 ? ((last.x - prev.x) / span) * ahead * 0.6 : 0);
+      y = last.y + (span > 0 ? ((last.y - prev.y) / span) * ahead * 0.6 : 0);
+    } else {
+      let i = p.length - 1;
+      while (p[i - 1].t > at) i--;
+      const a = p[i - 1],
+        b = p[i],
+        u = (at - a.t) / (b.t - a.t);
+      x = a.x + (b.x - a.x) * u;
+      y = a.y + (b.y - a.y) * u;
+    }
+    this.x = Math.max(0.012, Math.min(0.988, x));
+    this.y = Math.max(0.012, Math.min(0.988, y));
   }
 }

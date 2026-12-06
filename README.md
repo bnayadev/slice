@@ -21,10 +21,14 @@ The shared display may require a click on **Enable sound** when a phone starts t
 | Mode | Round | Bomb |
 | --- | --- | --- |
 | Arcade | Score as much as possible in 60 seconds | Lose 10 points, down to zero |
-| Classic | Start with three lives. Each missed fruit costs one | Ends the round |
+| Classic | Start with three lives. A missed wave costs one, however many of its fruit fall | Ends the round |
 | Duel | Compete for the same fruit for 60 seconds. Ties are allowed | The player who hit it loses 10 points, down to zero |
 
 A fruit earns one point. A critical cut earns two. Three fruits in one continuous slash earn a three-point combo bonus and brief slow motion. Each additional fruit in that slash earns another bonus point. Frozen fruit slows the action for three seconds. Golden fruit starts a five-second frenzy. The round clock keeps running during both effects and during the 40 ms slice hit-stop. Each mode saves its personal best in this browser’s local storage.
+
+**Hits and misses.** A fruit's hit area is its whole model as drawn, crown, stem and long ends included. It is the outline of its outermost vertices, rotated exactly as the fruit is on screen. A fruit only leaves play once all of it, crown included, is below the screen. A sliced fruit can never count as missed. In Classic, one event takes at most one life: a wave falling together, or several fruit leaving in the same instant, costs one.
+
+**Blade.** Touch and mouse use every coalesced pointer sample, so nothing between frames is lost. The predicted samples extend only the drawn tip. A phone sends each motion reading, stamped with its own sensor time, up to about 100 times a second. The console filters them with a One Euro filter (steady when still, quick when slashing) and shows the blade a few milliseconds behind real time. Each frame then falls between two readings and the blade keeps moving smoothly when packets arrive late or bunched. Every blade is a centripetal Catmull-Rom curve through its samples, drawn as a tapered ribbon rebuilt each frame from timestamps. The newest piece is drawn at once and is exactly what the round cuts along, so fruit is cut where the player sees the blade.
 
 **Time Stop.** Each player has a meter, drawn as a ring around their score in their colour. Every sliced fruit fills it by 1/15 and every combo adds a little more, so it is full after about fifteen fruit. A bomb empties it. When it is full, press A on the phone (Space or the on-screen button when playing on this device) to stop time for three seconds. Fruit, halves, juice, bombs and the round clock freeze, and the screen turns grey-blue. Only the player who stopped time can move. Each fruit they cut is marked with a glowing line but stays whole. When time resumes, every marked fruit bursts at once and scores as one combo: one point per fruit, plus a bonus of three for three fruit and one more for each extra fruit. Touching a frozen bomb still costs the penalty and restarts time at once. From 20 seconds, some waves are crowded: seven or eight fruit packed into one block with bombs hidden between them. In Classic, letting a crowded wave fall costs no life. In `?trailer=1` time stops every 20 seconds over a crowded wave, and the end-of-round replay favours a time stop over any other moment.
 
@@ -84,7 +88,8 @@ Before filming, check iOS Safari and Android Chrome motion permission, aim direc
 ## Code map
 
 - `app.js` connects the lobby, HUD, countdown, scores, controllers, and round lifecycle.
-- `round.js` implements throws, scoring, stroke intersections, and smoothed aiming.
+- `round.js` implements throws, scoring, model-shaped hit tests, lives, Time Stop, and phone aim filtering and interpolation.
+- `blade.js` holds the blade path (Catmull-Rom, drawn and cut), the One Euro filter, and the trail ribbon.
 - `scene.js` renders the katana, playfield, fruit, and pooled slice effects. `models.js` builds the placeholders and loads the manifest.
 - `net.js`, `input.js`, `remote.html`, `remote.js`, `shared.js`, `swing.js`, and `sfx.js` adapt the SWING platform. Libraries are vendored in `vendor/`.
 - `media/` holds SLICE’s original dojo artwork and brand mark. The Blender pipeline owns `assets/` and `tools/blender/`.

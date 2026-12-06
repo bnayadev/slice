@@ -2,7 +2,7 @@
 //
 //   button { playerId, button, pressed }   A B up down left right plus minus   (press AND release)
 //   swing  { playerId, speed, direction }
-//   motion { playerId, alpha, beta, gamma, ax, ay, az }
+//   motion { playerId, alpha, beta, gamma, ax, ay, az, t? }
 //   home   { playerId }                    platform only, never reaches games
 //
 // Keyboard fallback: P1 = Space (A) + arrows, P2 = Enter (A) + WASD. A short tap on an A key
@@ -77,6 +77,8 @@ export function createInput(room, { keyboard = true } = {}) {
           playerId,
           alpha: num(msg.alpha, 0, 360), beta: num(msg.beta, -180, 180), gamma: num(msg.gamma, -90, 90),
           ax: num(msg.ax, -200, 200), ay: num(msg.ay, -200, 200), az: num(msg.az, -200, 200),
+          // The phone's own sample time (ms); lets the console space packets by when they were measured.
+          ...(Number.isFinite(msg.t) ? { t: num(msg.t, 0, 1e10) } : {}),
         });
         return;
       default:

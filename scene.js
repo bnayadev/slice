@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {Lens, cracks, watermelonChunk} from './juice.js';
+import { BladePath, TRAIL_LIFE, drawRibbon } from './blade.js';
 
 const WIDTH = 10,
   TAU = Math.PI * 2;
@@ -96,6 +97,9 @@ export class Dojo {
     this.halfIndex = this.dropIndex = this.stainIndex = 0;
     this.time = 0;
     this.worldTime = 0;
+    // The wall (stains, drips, dust) changes slowly: it is redrawn at 30 Hz, or at once when dirty.
+    this.wallClock = 0;
+    this.wallDirty = true;
     this.frozen = false;
     this.shake = 0;
     this.tipVec = new T.Vector3();
@@ -195,6 +199,7 @@ export class Dojo {
       this.camera.right = this.width / 2;
       this.camera.updateProjectionMatrix();
     }
+    this.wallDirty = true;
     if (this.playing)
       for (const c of [this.fx, this.wall]) {
         c.width = Math.round(this.w * dpr);
@@ -265,6 +270,7 @@ export class Dojo {
     this.shake = 0.045;
   }
   stain(f){
+    this.wallDirty = true;
     const stain = this.stains[this.stainIndex++ % this.stains.length];
     Object.assign(stain, {
       life: 6.5,
@@ -317,24 +323,48 @@ export class Dojo {
     if(this.camera){this.camera.position.set(0,0,16);this.camera.lookAt(0,0,0);this.camera.zoom=1;this.camera.updateProjectionMatrix()}
     this.shake = 0;
     this.frozen = false;
+    this.wallDirty = true;
     this.stage.style.transform = '';
   }
-  point(id, p, color, active = true) {
+  // Moves a blade. Active points extend its smoothed path and return the [from, to] pieces to cut,
+  // which are exactly what is drawn. Inactive points only move the cursor and end the stroke.
+  point(id, p, color, active = true, t = performance.now() / 1000) {
     let b = this.trails.get(id);
     if (!b) {
-      b = { points: ring(40), index: 0, x: p.x, y: p.y, color };
+      b = { path: new BladePath(), x: p.x, y: p.y, color, tip: null };
       this.trails.set(id, b);
     }
-    if (active && Math.hypot(b.x - p.x, b.y - p.y) > 0.002) {
-      Object.assign(b.points[b.index++ % 40], { x1: b.x, y1: b.y, x2: p.x, y2: p.y, life: 0.15 });
-    }
+    b.color = color;
     b.x = p.x;
     b.y = p.y;
     b.seen = this.time;
+    if (!active) {
+      b.path.break();
+      return [];
+    }
+    return b.path.add(p.x, p.y, t);
+  }
+  // Where the finger is predicted to be next: drawn as the blade tip, never cut.
+  predict(id, p, t) {
+    const b = this.trails.get(id),
+      head = b?.path.head;
+    if (!b || !p || !head) {
+      if (b) b.tip = null;
+      return;
+    }
+    // Never let a prediction run far ahead of the real finger.
+    const dx = p.x - head.x,
+      dy = p.y - head.y,
+      k = Math.min(1, 0.35 / (Math.hypot(dx, dy) || 1));
+    b.tip = { x: head.x + dx * k, y: head.y + dy * k, t };
   }
   lift(id) {
     const b = this.trails.get(id);
-    if (b) b.seen = -10;
+    if (b) {
+      b.seen = -10;
+      b.tip = null;
+      b.path.break();
+    }
   }
   coords(p) {
     return { x: (p.x - 0.5) * this.width, y: (0.5 - p.y) * WIDTH };
@@ -420,7 +450,12 @@ export class Dojo {
       flow = animate && !this.frozen ? wallDt : 0;
     this.worldTime += flow;
     c.clearRect(0, 0, this.w, this.h);
-    this.stainsAndDust(flow);
+    this.wallClock += flow;
+    if (this.wallDirty || this.wallClock >= 1 / 30) {
+      this.stainsAndDust(this.wallClock);
+      this.wallClock = 0;
+      this.wallDirty = false;
+    }
     const shake = this.shake * Math.sin(this.time * 180) * p;
     this.stage.style.transform =
       Math.abs(shake) > 0.2 ? 'translate(' + shake + 'px,' + -shake * 0.5 + 'px)' : '';
@@ -517,29 +552,13 @@ export class Dojo {
       c.drawImage(this.frozen ? frost : d.sprite, x - r * 2, y - r * 2, r * 4, r * 4);
     }
     c.restore();
-    c.lineCap = 'round';
+    const now = performance.now() / 1000,
+      project = (x, y) => [this.px(x), this.py(y)],
+      width = Math.max(2, p * 0.05);
     for (const b of this.trails.values()) {
-      for (const s of b.points) {
-        if (s.life <= 0) continue;
-        s.life -= wallDt;
-        const fade = Math.max(0, s.life / 0.15);
-        for (const [color, w, alpha] of [
-          [b.color, 17, 0.14],
-          [b.color, 8, 0.64],
-          ['white', 2.8, 1],
-        ]) {
-          c.globalAlpha = fade * alpha;
-          c.strokeStyle = color;
-          c.lineWidth = Math.max(0.2, w * fade);
-          c.shadowColor = b.color;
-          c.shadowBlur = w === 17 ? 8 : 0;
-          c.beginPath();
-          c.moveTo(this.px(s.x1), this.py(s.y1));
-          c.lineTo(this.px(s.x2), this.py(s.y2));
-          c.stroke();
-        }
-      }
-      c.globalAlpha = 1;
+      b.path.prune(now);
+      const tip = b.tip && now - b.tip.t < 0.05 ? { x: b.tip.x, y: b.tip.y, t: now } : null;
+      drawRibbon(c, b.path.drawn, now, project, width, b.color, TRAIL_LIFE, tip);
       if (this.time - b.seen < 0.3) {
         const x = this.px(b.x),
           y = this.py(b.y);

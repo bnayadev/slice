@@ -42,7 +42,10 @@ export function framePair(frames,time){
 // Move a real stroke through predicted fruit positions. Every award still comes from Round.segment.
 export class TrailerBlade {
   constructor(){this.path=null;this.wait=.1;this.direction=1}
-  update(round,dt){
+  // `cut(to, dt)` replaces the direct round.segment call (the console draws and cuts the same path);
+  // `lifted()` is called when a sweep ends.
+  update(round,dt,cut=null,lifted=null){
+    this.cut=cut||((to,piece)=>round.segment('local',this.tip,to,round.elapsed,piece));this.lifted=lifted;
     if(!this.path&&round.timeStop){
       this.wait-=dt;if(this.wait>0)return;
       if(!this.frozenPath(round))return;
@@ -72,9 +75,9 @@ export class TrailerBlade {
       const t=(start+(end-start)*i/steps)*(points.length-1),j=Math.min(points.length-2,Math.floor(t)),u=t-j;
       const a=points[j],b=points[j+1];
       const to={x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u+Math.sin(Math.PI*u)*.09};
-      round.segment('local',this.tip,to,round.elapsed,dt/steps);this.tip=to;
+      this.cut(to,dt/steps);this.tip=to;
     }
-    if(end===1){this.path=null;this.wait=round.timeStop?.12:.22;round.lift('local')}
+    if(end===1){this.path=null;this.wait=round.timeStop?.12:.22;round.lift('local');this.lifted?.()}
   }
   // During a stop nothing moves, so sweep a snake through the frozen fruit, row by row.
   frozenPath(round){

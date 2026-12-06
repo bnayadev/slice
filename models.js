@@ -139,6 +139,42 @@ function bombModel() {
   g.add(fuse);
   return g;
 }
+// Hit shape for Round: the model's most outlying vertices in fruit space (1 = the fruit's radius),
+// picked by farthest-point sampling, plus how far the model reaches. Crowns and stems count.
+export function hullPoints(group, count = 40) {
+  group.updateMatrixWorld(true);
+  const all = [], v = new T.Vector3();
+  group.traverse((m) => {
+    if (!m.isMesh) return;
+    const p = m.geometry.attributes.position,
+      step = Math.max(1, Math.floor(p.count / 1500));
+    for (let i = 0; i < p.count; i += step) {
+      v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld);
+      all.push([v.x, v.y, v.z]);
+    }
+  });
+  if (!all.length) return { hull: null, reach: 1 };
+  const far = all.map((q) => Math.hypot(...q));
+  let pick = far.indexOf(Math.max(...far));
+  const near = all.map(() => Infinity), hull = [];
+  for (let k = 0; k < Math.min(count, all.length); k++) {
+    const q = all[pick];
+    hull.push(q.map((c) => Math.round(c * 1000) / 1000));
+    let best = -1;
+    for (let i = 0; i < all.length; i++) {
+      const d = Math.hypot(all[i][0] - q[0], all[i][1] - q[1], all[i][2] - q[2]);
+      if (d < near[i]) near[i] = d;
+      // Prefer far-out points: they define the silhouette.
+      const score = near[i] * (0.4 + far[i]);
+      if (score > best) {
+        best = score;
+        pick = i;
+      }
+    }
+  }
+  return { hull, reach: Math.max(1, ...hull.map((q) => Math.hypot(...q))) };
+}
+const withHull = (def) => Object.assign(def, hullPoints(def.whole));
 export function placeholders() {
   return {
     fruits: [
@@ -146,7 +182,7 @@ export function placeholders() {
       fruit('orange', '#ff9226', '#ffaf32', 0.49),
       fruit('apple', '#e83f51', '#ff6863', 0.52),
       fruit('lime', '#91be39', '#d8eb60', 0.43),
-    ],
+    ].map(withHull),
     katana: sword(),
     bomb: bombModel(),
     bombTip: { x: 0, y: 1.4, z: 0 },
@@ -220,14 +256,14 @@ async function loadCatalog(json) {
       const bounds = extent(whole);
       // Metric models: unit radius in fruit space, halves keep the whole's origin so they line up.
       const scale = metric ? 1 / d.radius : 2 / bounds.span;
-      return {
+      return withHull({
         id: d.id,
         radius: playRadius(d.radius),
         juice: d.juice,
         whole: fit(whole, scale, metric ? ORIGIN : bounds.center),
         halfA: fit(a, scale, metric ? ORIGIN : extent(a).center),
         halfB: fit(b, scale, metric ? ORIGIN : extent(b).center),
-      };
+      });
     })
   );
   const [katana, bomb] = await Promise.all([source(json.katana), source(json.bomb)]);

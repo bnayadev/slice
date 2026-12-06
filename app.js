@@ -569,26 +569,35 @@ function pointerPos(e) {
     y: (e.clientY - rect.top) / rect.height,
   });
 }
+// Extends a player's blade and cuts along the very points that will be drawn (the smoothed curve,
+// not the raw samples). `sampleDt` overrides the time per piece when samples share a timestamp.
+function bladeTo(id, p, color, t, sampleDt) {
+  const cuts = dojo.point(id, p, color, true, t);
+  for (const [a, b] of cuts) {
+    round.segment(id, a, b, b.t, sampleDt !== undefined ? sampleDt / cuts.length : b.t - a.t);
+    if (!round || round.over) break;
+  }
+}
 $('fx').onpointerdown = (e) => {
   if (trailer || phase !== 'play' || round.players[0].id !== local.id || pointer || e.button !== 0) return;
   const p = pointerPos(e);
-  pointer = { id: e.pointerId, p, time: e.timeStamp / 1000 };
+  pointer = { id: e.pointerId };
   $('fx').setPointerCapture(e.pointerId);
   round.lift(local.id);
   dojo.point(local.id, p, local.color, false);
+  dojo.point(local.id, p, local.color, true, e.timeStamp / 1000);
 };
+// Every coalesced sample since the last event is used, so no movement between frames is lost; the
+// predicted samples only extend the drawn tip so the blade keeps up with the finger.
 function movePointer(e) {
   if (phase !== 'play' || pointer?.id !== e.pointerId) return;
   const samples = e.getCoalescedEvents?.() || [];
   for (const v of samples.length ? samples : [e]) {
-    const p = pointerPos(v),
-      t = v.timeStamp / 1000;
-    round.segment(local.id, pointer.p, p, t, t - pointer.time);
-    dojo.point(local.id, p, local.color);
-    if (!pointer) break;
-    pointer.p = p;
-    pointer.time = t;
+    bladeTo(local.id, pointerPos(v), local.color, v.timeStamp / 1000);
+    if (!pointer) return;
   }
+  const ahead = e.getPredictedEvents?.().at(-1);
+  dojo.predict(local.id, ahead ? pointerPos(ahead) : null, e.timeStamp / 1000);
 }
 $('fx').onpointermove = movePointer;
 function lift(e) {
@@ -658,7 +667,7 @@ function frame(stamp) {
     for (const p of round.players) {
       const a = aims.get(p.id);
       if (!a) continue;
-      a.step(dt);
+      a.step(dt, stamp / 1000);
       dojo.point(p.id, dojo.coords(a), p.color, false);
     }
     remaining -= real;
@@ -695,7 +704,7 @@ function frame(stamp) {
       }
     }
     if(trailer){
-      autoBlade.update(round,dt);dojo.panX=.18*Math.sin(round.elapsed*.31);dojo.panY=.09*Math.cos(round.elapsed*.26);
+      autoBlade.update(round,dt,(to,piece)=>bladeTo('local',to,local.color,stamp/1000,piece),()=>dojo.lift('local'));dojo.panX=.18*Math.sin(round.elapsed*.31);dojo.panY=.09*Math.cos(round.elapsed*.26);
       if(dojo.camera)dojo.camera.position.set(dojo.panX,dojo.panY,16);
     }
     const frozenFor = round.timeStop?.playerId;
@@ -707,11 +716,8 @@ function frame(stamp) {
         dojo.point(p.id, dojo.coords(a), p.color, false);
         continue;
       }
-      const from = dojo.coords(a);
-      a.step(dt);
-      const to = dojo.coords(a);
-      round.segment(p.id, from, to, stamp / 1000, dt);
-      dojo.point(p.id, to, p.color);
+      a.step(dt, stamp / 1000);
+      bladeTo(p.id, dojo.coords(a), p.color, stamp / 1000);
     }
     hud(real);
   }

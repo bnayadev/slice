@@ -2,6 +2,7 @@ import * as T from 'three';
 import {juice,pieceRotation,markLine,strokeMark} from './scene.js';
 import {cracks} from './juice.js';
 import {framePair} from './cinema.js';
+import {drawRibbon,TRAIL_LIFE} from './blade.js';
 
 export function snapshot(dojo){
   const actors=new Map(),drops=new Map(),trails=[];
@@ -11,8 +12,12 @@ export function snapshot(dojo){
   for(const s of dojo.halves)if(s.life>0)actors.set(s.key,{template:s.template,x:s.x,y:s.y,z:s.z,angle:s.angle,r:s.r,color:s.color,kind:'piece',
     base:s.base,roll:s.roll,rollSpin:s.rollSpin,sign:s.sign,age:s.age||0});
   for(const d of dojo.drops)if(d.life>0)drops.set(d.key,{x:d.x,y:d.y,r:d.r,life:d.life,sprite:d.sprite});
-  for(const b of dojo.trails.values())for(const p of b.points)if(p.life>0)trails.push({...p,color:b.color});
-  return {actors,drops,trails,stopped:dojo.frozen};
+  const now=performance.now()/1000;
+  for(const b of dojo.trails.values()){
+    const points=b.path.drawn.filter(p=>now-p.t<TRAIL_LIFE+.05);
+    if(points.length>1)trails.push({color:b.color,points:points.map(p=>({x:p.x,y:p.y,t:p.t,start:p.start}))});
+  }
+  return {actors,drops,trails,now,stopped:dojo.frozen};
 }
 const mix=(a,b,t)=>a+(b-a)*t;
 export class ReplayView {
@@ -73,12 +78,8 @@ export class ReplayView {
         strokeMark(c,sx,sy,ex,ey,Math.max(1,d.ppu*this.zoom*.022),pulse);
       }
     }
-    c.lineCap='round';
-    for(const s of a.trails){
-      const [x,y]=this.project(s.x1,s.y1,.3),[tx,ty]=this.project(s.x2,s.y2,.3);
-      c.globalAlpha=s.life/.15;c.beginPath();c.moveTo(x,y);c.lineTo(tx,ty);
-      c.strokeStyle=s.color;c.lineWidth=7;c.stroke();c.strokeStyle='#fff';c.lineWidth=2;c.stroke();
-    }
+    c.globalCompositeOperation='source-over';
+    for(const s of a.trails)drawRibbon(c,s.points,a.now,(x,y)=>this.project(x,y,.3),Math.max(2,d.ppu*this.zoom*.05),s.color);
     c.restore();return this.elapsed>=this.length;
   }
   close(){

@@ -87,9 +87,9 @@ test('frenzy caps live fruit, clock advances through hit-stop and freeze', () =>
 });
 test('yaw wraps through north, smooths and recenters without a slash', () => {
   const a = new Aim();
-  a.read({ alpha: 358, beta: 20 });
-  a.read({ alpha: 2, beta: 24 });
-  a.step(0.03);
+  a.read({ alpha: 358, beta: 20 }, 0);
+  a.read({ alpha: 2, beta: 24 }, 0.02);
+  a.step(0.03, 0.05);
   assert.ok(a.x < 0.5 && a.x > 0.4 && a.y < 0.5);
   a.center();
   assert.equal(a.x, 0.5);
@@ -272,4 +272,153 @@ test('highlight holds every frame of a time stop until it is marked', () => {
   assert.ok(clip.frames[0].time <= from - 1.1);
   assert.ok(clip.frames.at(-1).time >= from + 3.2 + 0.9);
   assert.ok(reel.recent.length < 40);
+});
+
+// A pineapple-like fruit: a unit body plus a crown that reaches 2.6 radii above the centre.
+const ring8 = Array.from({ length: 8 }, (_, i) => [Math.cos(i * Math.PI / 4), Math.sin(i * Math.PI / 4), 0]);
+const crowned = { id: 'pineapple', radius: 0.5, juice: '#ffd23f', reach: 2.6,
+  hull: [...ring8, [0, 0, 1], [0, 0, -1], [0, 2.6, 0], [-0.45, 2.1, 0], [0.45, 2.1, 0], [-0.3, 1.3, 0.2], [0.3, 1.3, -0.2]] };
+function placeCrowned(r, x, y, angle = 0, extra = {}) {
+  const f = { id: ++r.serial, kind: 'fruit', def: crowned, x, y, radius: 0.4, vx: 0, vy: 0, angle, spin: 0, ...extra };
+  r.fruits.push(f);
+  return f;
+}
+test('the crown is part of the fruit: a cut through the leaves slices it, wherever the crown points', () => {
+  const { r } = setup('classic');
+  placeCrowned(r, 0, 0);
+  r.segment('p1', { x: -3, y: 0.85 }, { x: 3, y: 0.85 }, 1, 0.03);
+  assert.equal(r.fruits.length, 0);
+  assert.equal(r.scores.p1, 1);
+  // Upside down: the crown now hangs below, so above the body is empty air.
+  const down = setup('classic').r;
+  placeCrowned(down, 0, 0, Math.PI);
+  down.segment('p1', { x: -3, y: 0.85 }, { x: 3, y: 0.85 }, 1, 0.03);
+  assert.equal(down.fruits.length, 1);
+  down.segment('p1', { x: -3, y: -0.85 }, { x: 3, y: -0.85 }, 2, 0.03);
+  assert.equal(down.fruits.length, 0);
+  // A short stroke that starts and ends inside the crown still counts.
+  const tip = setup('classic').r;
+  placeCrowned(tip, 0, 0);
+  tip.segment('p1', { x: -0.08, y: 0.7 }, { x: 0.08, y: 0.7 }, 1, 0.01);
+  assert.equal(tip.fruits.length, 0);
+});
+test('a sliced fruit is never counted as missed, and a visible crown keeps the fruit in play', () => {
+  const { r, events } = setup('classic');
+  // Body below the screen edge, crown still showing: the fruit must not be removed yet.
+  const f = placeCrowned(r, 0, -5.6, 0, { vy: -0.5 });
+  r.update(0.02);
+  assert.ok(r.fruits.includes(f));
+  r.segment('p1', { x: -3, y: -4.75 }, { x: 3, y: -4.75 }, 1, 0.03);
+  assert.equal(f.sliced, true);
+  for (let i = 0; i < 200; i++) r.update(0.02);
+  assert.equal(r.lives, 3);
+  assert.equal(kinds(events, 'miss').length, 0);
+  // Even if a sliced fruit somehow stayed in the list, falling out costs nothing.
+  const g = setup('classic').r;
+  const ghost = placeCrowned(g, 0, -9, 0, { vy: -2, sliced: true });
+  g.update(0.02);
+  assert.equal(g.fruits.includes(ghost), false);
+  assert.equal(g.lives, 3);
+});
+test('one event takes at most one life: a whole wave, or several fruit in one step', () => {
+  const { r, events } = setup('classic', () => 0.9);
+  r.elapsed = 24;
+  r.wave();
+  r.waveIn = 999;
+  assert.ok(r.fruits.length >= 3, 'wave size ' + r.fruits.length);
+  for (let i = 0; i < 400; i++) r.update(0.02);
+  assert.equal(r.fruits.length, 0);
+  assert.equal(r.lives, 2);
+  assert.equal(kinds(events, 'miss').length, 1);
+  // Two unrelated fruit leaving in the same step: still one life.
+  place(r, -2);
+  place(r, 2);
+  for (const f of r.fruits) Object.assign(f, { y: -7, vy: -2 });
+  r.update(0.02);
+  assert.equal(r.lives, 1);
+  // A later, separate miss costs the next life.
+  place(r, 0);
+  Object.assign(r.fruits[0], { y: -7, vy: -2 });
+  r.update(0.02);
+  assert.equal(r.lives, 0);
+  assert.equal(r.over, true);
+});
+
+import { BladePath, OneEuro } from '../blade.js';
+test('the blade path is a smooth curve through every sample, and the cut follows that curve', () => {
+  const path = new BladePath();
+  const samples = [[-3, 0], [0, 2], [3, 0]];
+  const cuts = samples.flatMap(([x, y], i) => path.add(x, y, i * 0.016));
+  const pts = path.drawn;
+  for (const [x, y] of samples) assert.ok(pts.some((p) => Math.hypot(p.x - x, p.y - y) < 1e-9));
+  for (let i = 1; i < pts.length; i++) assert.ok(Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y) < 0.2);
+  // A fruit on the curve but well off the straight chord between the samples is still cut.
+  // (The first piece of a stroke is straight: there is no earlier sample to bend it.)
+  const mid = pts[Math.floor((pts.length * 3) / 4)];
+  const chordGap = Math.abs(mid.y - (2 - mid.x * (2 / 3)));
+  assert.ok(chordGap > 0.15, 'curve leaves the chord by ' + chordGap);
+  const { r } = setup();
+  r.fruits.push({ id: 99, kind: 'fruit', def, x: mid.x, y: mid.y, radius: 0.06, vx: 0, vy: 0, angle: 0, spin: 0 });
+  // The cut pieces are what was on screen when they were cut: they run sample to sample and stay
+  // within a hair of the final drawn curve.
+  assert.deepEqual([cuts[0][0].x, cuts.at(-1)[1].x], [-3, 3]);
+  for (const step of [0.3, 1.2]) {
+    // Around a circle at up to 1.2 units (about a ninth of the screen) per sample.
+    const ring = new BladePath(), pieces = [];
+    for (let i = 0; i < 40; i++) pieces.push(...ring.add(Math.cos((i * step) / 2.2) * 2.2, Math.sin((i * step) / 2.2) * 2.2, i / 60));
+    const drawn = ring.drawn,
+      gap = Math.max(...pieces.map(([, b]) => Math.min(...drawn.map((p) => Math.hypot(p.x - b.x, p.y - b.y)))));
+    assert.ok(gap < step * 0.05, 'cut strays ' + gap + ' from the drawn trail');
+  }
+  for (const [a, b] of cuts) r.segment('p1', a, b, b.t, b.t - a.t || 0.002);
+  assert.equal(r.scores.p1, 1);
+  // A bomb that appears where the blade already passed is safe: old pieces are never cut again.
+  const late = new BladePath();
+  late.add(-3, 0, 0);
+  late.add(0, 0, 0.016);
+  const wake = setup();
+  wake.r.fruits.push({ id: 7, kind: 'bomb', def, x: -1.5, y: 0, radius: 0.3, vx: 0, vy: 0, angle: 0, spin: 0 });
+  for (const [a, b] of late.add(3, 0, 0.032)) wake.r.segment('p1', a, b, b.t, b.t - a.t);
+  assert.equal(kinds(wake.events, 'bomb').length, 0);
+  // Joins are smooth: no corner where the curve passes through the middle sample.
+  const at = pts.findIndex((p) => p.x === 0 && p.y === 2);
+  const turn = (a, b, c) => Math.abs(Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(b.y - a.y, b.x - a.x));
+  assert.ok(turn(pts[at - 1], pts[at], pts[at + 1]) < 0.35, 'turn at sample ' + turn(pts[at - 1], pts[at], pts[at + 1]));
+  // A lifted blade starts a fresh stroke instead of bridging the gap.
+  path.break();
+  assert.deepEqual(path.add(5, 5, 1), []);
+  assert.equal(path.points.at(-1).start, true);
+  path.prune(2);
+  assert.equal(path.points.length, 0);
+});
+test('One Euro filter is steady when still and quick when moving fast', () => {
+  const f = new OneEuro();
+  let wobble = 0;
+  for (let i = 0; i < 120; i++) {
+    const out = f.filter(0.5 + (i % 2 ? 0.004 : -0.004), i / 60);
+    if (i > 30) wobble = Math.max(wobble, Math.abs(out - 0.5));
+  }
+  assert.ok(wobble < 0.0015, 'still wobble ' + wobble);
+  const g = new OneEuro();
+  let out = 0;
+  for (let i = 0; i <= 12; i++) out = g.filter(i * 0.05, i / 60); // three screen widths per second
+  assert.ok(0.6 - out < 0.05, 'fast lag ' + (0.6 - out));
+});
+test('aim interpolates between late or bunched packets so the blade moves every frame', () => {
+  const a = new Aim();
+  a.read({ alpha: 0, beta: 0, t: 0 }, 0.05);
+  const xs = [];
+  let sent = 1;
+  // The phone measures at 60 Hz while the yaw sweeps steadily; the network delivers in pairs.
+  for (let frame = 1; frame <= 90; frame++) {
+    const now = 0.05 + frame / 60;
+    if (frame % 2 === 0)
+      for (; sent <= frame; sent++) a.read({ alpha: -sent * 0.25, beta: 0, t: (sent / 60) * 1000 }, now);
+    a.step(1 / 60, now);
+    xs.push(a.x);
+  }
+  const steps = xs.slice(30).map((x, i, all) => (i ? x - all[i - 1] : null)).slice(1);
+  assert.ok(steps.every((d) => d > 0), 'the blade never stalls or jumps back');
+  const mean = steps.reduce((s, d) => s + d, 0) / steps.length;
+  assert.ok(steps.every((d) => Math.abs(d - mean) < mean * 0.35), 'even spacing ' + steps.map((d) => d.toFixed(4)));
 });

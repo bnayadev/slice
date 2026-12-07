@@ -213,9 +213,8 @@ for (const [name, tilt] of Object.entries(TILTS)) {
 
 test('gravity slowly corrects gyro drift, without moving the aim', () => {
   const pose = new GyroPose();
-  // Upright and still, but the gyro reports a 1 deg/s roll bias for 20 s (20 degrees uncorrected;
-  // calibrated phone gyros stay well under that).
-  for (let i = 0; i < 20 * 60; i++) pose.read([0, 0, 1], i * 1000 / 60, [0, 9.81, 0], 0);
+  // Upright and still, but the gyro reports a 3 deg/s roll bias for 20 s (60 degrees uncorrected).
+  for (let i = 0; i < 20 * 60; i++) pose.read([0, 0, 3], i * 1000 / 60, [0, 9.81, 0], 0);
   const tilt = (Math.acos(Math.max(-1, Math.min(1, pose.up[1]))) * 180) / Math.PI;
   assert.ok(tilt < 3, 'tilt estimate stays near the truth: ' + tilt.toFixed(2) + ' degrees');
   assert.equal(pose.grip, 'upright');

@@ -631,7 +631,6 @@ dialog {
   box-shadow: 0 30px 100px #000a;
 }
 #stage[data-theme]:not([data-theme=night])::before { display:none }
-#looks { color:var(--text); border:1px solid var(--line); border-radius:5px; padding:6px 12px }
 dialog:has(.wardrobe) { width:min(670px,94vw) }
 dialog { max-height:90dvh; overflow-y:auto }
 .wardrobe h3 { font-size:16px; margin:16px 0 8px }
@@ -737,6 +736,7 @@ dialog ul {
   .brand-tag,
   .brand-line,
   .nav-line,
+  .topbar #looks span,
   .topbar #help span {
     display: none;
   }

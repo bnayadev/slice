@@ -90,21 +90,23 @@ function rightAxis(u, angle) {
 // Aims the blade from the gyro in any grip.
 // When B is pressed (and at connect) it captures a reference frame once, as a quaternion: world up
 // from the filtered gravity, the player's right (horizontal) and the direction toward the player.
-// From then on the gyro is integrated as a quaternion, and each rotation rate is measured around
-// those fixed axes:
-//   yaw   = rotation around up             -> blade left/right (positive = left)
-//   pitch = rotation around the player's right -> blade up/down (positive = up)
+// From then on the gyro is integrated as a quaternion, and each rotation rate is measured in that
+// frame:
+//   yaw   = rotation around up                              -> blade left/right (positive = left)
+//   pitch = rotation around the player's right, turned by the yaw -> blade up/down (positive = up)
 // Nothing is re-derived mid-move, so there is no angle at which an axis flips: tilting down 150
-// degrees keeps pitching down. Gravity only nudges the tilt slowly against gyro drift, and that
-// nudge never moves the aim. The gravity sign check only acts while the phone is still.
+// degrees keeps pitching down. Gravity levels the tilt against gyro drift only while the phone is
+// held still, and that never moves the aim. The gravity sign check also only acts while still.
 export class GyroPose {
   constructor() {
     this.q = null; // phone -> reference frame; null until captured
     this.sign = 1; // -1 on browsers whose accelerationIncludingGravity points down
     this.votes = 0;
     this.raw = null; // last accelerometer direction, as measured
-    this.weight = 0; // how much that reading looks like gravity alone, 0..1
+    this.smooth = null; // accelerometer reading, low-passed (m/s^2)
+    this.weight = 0; // how much the low-passed reading looks like gravity alone, 0..1
     this.still = false;
+    this.calm = 0; // seconds the phone has been held still
     this.grip = 'upright';
     this.reset();
   }
@@ -134,13 +136,17 @@ export class GyroPose {
       this.capture = true;
     }
   }
-  gravity(g) {
+  // k: how far this sample moves the low-passed reading (1 = replace it).
+  gravity(g, k = 1) {
     this.weight = 0;
     if (!g || !g.every(Number.isFinite)) return;
     const m = Math.hypot(g[0], g[1], g[2]);
     if (m < 4 || m > 16) return; // mid-swing: trust the gyro
     this.raw = scale(g, 1 / m);
-    this.weight = Math.max(0, 1 - Math.abs(m - G) / 2);
+    // Hand tremor shakes single readings; their average over about 0.1 s is gravity.
+    this.smooth = this.smooth ? add(this.smooth, scale(add(g, scale(this.smooth, -1)), k)) : g;
+    const n = Math.hypot(...this.smooth);
+    this.weight = Math.max(0, 1 - Math.abs(n - G) / 2);
   }
   // How the phone itself is held, whatever the page's orientation.
   detect() {
@@ -159,34 +165,45 @@ export class GyroPose {
   // rate: deg/s around the device's x, y, z axes = rotationRate alpha, beta, gamma.
   read(rate, t, gravity, angle = 0) {
     if (!rate || !rate.every(Number.isFinite)) return false;
-    this.gravity(gravity);
-    const speed = Math.hypot(...rate);
-    this.still = speed < 15 && this.weight > 0.5;
-    if (!this.q || this.capture) this.frame(angle);
     const dt = (t - this.time) / 1000,
-      first = this.time === null;
+      skip = this.time === null || dt <= 0 || dt > 0.12;
     this.time = t;
+    this.gravity(gravity, skip ? 1 : 1 - Math.exp(-dt / 0.1));
+    const speed = Math.hypot(...rate);
+    if (!this.q || this.capture) this.frame(angle);
+    // Still = slow and at 1 g for a quarter second. A swing's turnaround is slow for an instant too,
+    // but the hand's acceleration peaks there, so an instant is not enough.
+    this.calm = speed < 15 && this.weight > 0.5 ? this.calm + (skip ? 0 : dt) : 0;
+    this.still = this.calm >= 0.25;
     this.grip = this.detect();
-    if (first || dt <= 0 || dt > 0.12) return true;
-    // Drift: turn the estimate slowly toward measured gravity (about 2 s), by a rate that never
-    // reaches the aim. Opposite vectors give no turn at all, so it cannot flip anything.
-    const seen = this.measured(),
-      fix = seen && this.weight ? scale(cross(seen, this.up), 0.5 * this.weight / (1 + speed / 90)) : [0, 0, 0],
+    if (skip) return true;
+    // Drift: while the phone is still, turn the estimate toward measured gravity (in about half a
+    // second), by a rate that never reaches the aim. In a move the accelerometer also reads the
+    // hand's own acceleration, so the gyro alone carries the frame. Opposite vectors give no turn
+    // at all, so it cannot flip anything.
+    const seen = this.smooth && unit(scale(this.smooth, this.sign)),
+      gain = this.still ? 2 : 0,
+      fix = seen && this.weight ? scale(cross(seen, this.up), gain * this.weight) : [0, 0, 0],
       w = add(scale(rate, DEG), fix),
       a = Math.hypot(...w) * dt;
     const before = this.q;
     if (a > 1e-12) {
-      const k = Math.sin(a / 2) / (a / dt);
+      // The step's rotation: axis w/|w|, angle a.
+      const k = Math.sin(a / 2) / a;
       this.q = qmul(this.q, [w[0] * dt * k, w[1] * dt * k, w[2] * dt * k, Math.cos(a / 2)]);
       const n = Math.hypot(...this.q);
       this.q = this.q.map((v) => v / n);
     }
     if (speed < 0.18) return true;
-    // The rate in the reference frame, halfway through the step: x = around the player's right,
-    // y = around up. No wrapping and no clamping here; the console clamps at the screen edge.
-    const turn = add(qrotate(before, rate), qrotate(this.q, rate));
+    // The rate in the reference frame, halfway through the step. Yaw is the turn around up. Pitch is
+    // the turn around the player's right as it follows the yaw (like a turret), so tipping the phone
+    // means the same after a turn as before it. Both are angles summed from B, so no axis is ever
+    // re-derived from the tilt and nothing flips. No wrapping and no clamping here; the console
+    // clamps at the screen edge.
+    const turn = add(qrotate(before, rate), qrotate(this.q, rate)),
+      heading = this.yaw * DEG;
     this.yaw += (turn[1] / 2) * dt;
-    this.pitch += (turn[0] / 2) * dt;
+    this.pitch += ((turn[0] * Math.cos(heading) - turn[2] * Math.sin(heading)) / 2) * dt;
     return true;
   }
 }

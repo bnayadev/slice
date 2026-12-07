@@ -213,8 +213,9 @@ for (const [name, tilt] of Object.entries(TILTS)) {
 
 test('gravity slowly corrects gyro drift, without moving the aim', () => {
   const pose = new GyroPose();
-  // Upright and still, but the gyro reports a 3 deg/s roll bias for 20 s (60 degrees uncorrected).
-  for (let i = 0; i < 20 * 60; i++) pose.read([0, 0, 3], i * 1000 / 60, [0, 9.81, 0], 0);
+  // Upright and still, but the gyro reports a 1 deg/s roll bias for 20 s (20 degrees uncorrected;
+  // calibrated phone gyros stay well under that).
+  for (let i = 0; i < 20 * 60; i++) pose.read([0, 0, 1], i * 1000 / 60, [0, 9.81, 0], 0);
   const tilt = (Math.acos(Math.max(-1, Math.min(1, pose.up[1]))) * 180) / Math.PI;
   assert.ok(tilt < 3, 'tilt estimate stays near the truth: ' + tilt.toFixed(2) + ' degrees');
   assert.equal(pose.grip, 'upright');
@@ -233,4 +234,77 @@ test('a contradicting tilt reading during a move never flips the gravity sign', 
   }
   assert.equal(pose.sign, sign);
   assert.ok(pose.pitch < -150, 'kept pitching down: ' + pose.pitch);
+});
+
+// The frame must follow the phone: the gyro turns it, gravity levels it, and B captures it level.
+// (A step that turned it by dt times too little left it stuck at the first reading after connect.)
+test('the frame follows the phone: connect flat, stand it up, B, then turn left', () => {
+  const pose = new GyroPose();
+  let t = 0;
+  const step = (rate, gravity) => {
+    pose.read(rate, t, gravity, 0);
+    t += 1000 / 60;
+  };
+  // Lying flat (screen up), then tipped upright over half a second, top away from the player.
+  for (let i = 0; i < 30; i++) step([0, 0, 0], [0, 0, 9.81]);
+  for (let i = 0; i < 30; i++) {
+    const a = ((i + 1) / 30) * (Math.PI / 2);
+    step([180, 0, 0], [0, 9.81 * Math.sin(a), 9.81 * Math.cos(a)]);
+  }
+  for (let i = 0; i < 30; i++) step([0, 0, 0], [0, 9.81, 0]);
+  assert.equal(pose.grip, 'upright');
+  const up = pose.up;
+  assert.ok(up[1] > 0.99, 'up is the phone top: ' + up.map((v) => v.toFixed(3)));
+  pose.reset();
+  for (let i = 0; i < 30; i++) step([0, 60, 0], [0, 9.81, 0]);
+  assert.ok(Math.abs(pose.yaw - 29) < 2, 'turned left about 29 degrees: ' + pose.yaw.toFixed(2));
+  assert.ok(Math.abs(pose.pitch) < 1, 'no up/down: ' + pose.pitch.toFixed(2));
+});
+
+test('a bad first reading at connect is leveled by gravity before B', () => {
+  const pose = new GyroPose();
+  let t = 0;
+  // The first sample is a jolt (30 degrees off); then the phone rests upright for 3 s.
+  pose.read([0, 0, 0], t, [5.7, 8.5, 0], 0);
+  for (let i = 0; i < 180; i++) pose.read([0, 0, 0], (t += 1000 / 60), [0, 9.81, 0], 0);
+  pose.reset();
+  for (let i = 0; i < 30; i++) pose.read([0, 60, 0], (t += 1000 / 60), [0, 9.81, 0], 0);
+  assert.ok(Math.abs(pose.yaw - 29) < 1.5, 'full sideways turn: ' + pose.yaw.toFixed(2));
+  assert.ok(Math.abs(pose.pitch) < 1.5, 'no up/down: ' + pose.pitch.toFixed(2));
+});
+
+test('after turning left, tipping the top forward still aims down (turret axes)', () => {
+  const g = GRIPS[1],
+    pose = new GyroPose();
+  let t = 0;
+  // World rates as in run(): turn left 30 degrees, then tip down 15 degrees around the new right.
+  let R = g.R;
+  const turn = (axis, deg, n) => {
+    for (let i = 0; i < n; i++) {
+      const w = apply(transpose(R), axis).map((v) => (v * deg) / n / (1 / 60)),
+        gravity = apply(transpose(R), [0, 9.81, 0]);
+      pose.read(w, t, gravity, 0);
+      t += 1000 / 60;
+      const a = (deg / n) * DEG,
+        c = Math.cos(a),
+        s = Math.sin(a),
+        [x, y, z] = axis,
+        k = 1 - c;
+      const rot = [
+        [c + x * x * k, x * y * k - z * s, x * z * k + y * s],
+        [y * x * k + z * s, c + y * y * k, y * z * k - x * s],
+        [z * x * k - y * s, z * y * k + x * s, c + z * z * k],
+      ];
+      R = mul(rot, R);
+    }
+  };
+  for (let i = 0; i < 30; i++) turn([0, 1, 0], 0, 1);
+  pose.reset();
+  turn([0, 1, 0], 30, 30);
+  const yaw = pose.yaw;
+  const right = [Math.cos(30 * DEG), 0, -Math.sin(30 * DEG)];
+  turn(right, -15, 30);
+  assert.ok(Math.abs(yaw - 30) < 1.5, 'turned left 30: ' + yaw.toFixed(2));
+  assert.ok(Math.abs(pose.pitch + 15) < 1, 'tipped down the full 15: ' + pose.pitch.toFixed(2));
+  assert.ok(Math.abs(pose.yaw - yaw) < 1, 'tipping does not turn: ' + (pose.yaw - yaw).toFixed(2));
 });

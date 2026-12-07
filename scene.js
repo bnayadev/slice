@@ -10,7 +10,7 @@ const WIDTH = 10,
 const glowColor = { golden: '#ffcf4a', frozen: '#83deff',...Object.fromEntries(Object.entries(POWERS).map(([k,v])=>[k,v.color])) };
 // Colour of all juice while time is stopped, matching the grey-blue world.
 const FROST = '#9fb8d6';
-export const juice = (f) => glowColor[f.kind] || f.def.juice;
+export const juice = (f) => (f.kind === 'golden' || f.kind === 'frozen' ? glowColor[f.kind] : f.def.juice);
 // Orientation of a flying half: roll about the cut normal, tilt the cut face toward the camera,
 // then align local +X with the separation direction. Chunks without a cut keep a free tumble.
 export function pieceRotation(obj, s) {
@@ -576,10 +576,11 @@ export class Dojo {
         r = f.radius * p;
       if (!obj) this.ball2d(c, x, y, r, f.kind === 'bomb' ? '#354254' : juice(f));
       if(f.boss==='watermelon')cracks(c,x,y,r,f.hits,f.angle);
-      if(f.boss==='pineapple'||f.boss==='orange'||f.ember){
-        c.save();c.strokeStyle=f.ember?'#ff792d':'#ffdf66';c.lineWidth=2.4;c.beginPath();
-        if(f.boss==='pineapple'){c.translate(x,y);c.rotate(-Math.sin(f.angle)*.18);c.ellipse(0,-1.77*r,.88*r,.88*r,0,0,TAU)}
-        else c.arc(x,y,r*(1.08+.05*Math.sin(this.time*14)),0,TAU);
+      // A fruit lit by Fire Slash pulses before it pops. The bosses carry no outline: the models
+      // read on their own (the pineapple's crown is its leaves).
+      if(f.ember){
+        c.save();c.strokeStyle='#ff792d';c.lineWidth=2.4;c.beginPath();
+        c.arc(x,y,r*(1.08+.05*Math.sin(this.time*14)),0,TAU);
         c.stroke();c.restore();
       }
       if (glowColor[f.kind]) {

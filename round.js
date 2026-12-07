@@ -498,27 +498,15 @@ export class Round {
 // observed jitter) so every frame falls between two packets and moves smoothly even when packets
 // arrive late or bunched. When the next packet is late, the blade coasts briefly, then holds.
 const clock = () => performance.now() / 1000;
-// Soft screen edge for the aim, in offsets from the center. 1:1 up to AIM_SOFT, then the blade
-// eases into the edge (AIM_EDGE = the 0.012 margin) while the clamped offset runs on to AIM_REACH.
-// The curve starts at slope 1 and keeps slope EASE/(2-EASE) = 1/4 at the clamp, so a reverse move
-// always moves the blade at once.
-const AIM_EDGE = 0.488,
-  AIM_SOFT = 0.4,
-  AIM_EASE = 0.4,
-  AIM_REACH = AIM_SOFT + (AIM_EDGE - AIM_SOFT) * (2 - AIM_EASE);
-function softEdge(o) {
-  const m = Math.abs(o);
-  if (m <= AIM_SOFT) return o;
-  const u = Math.min(1, (m - AIM_SOFT) / (AIM_REACH - AIM_SOFT));
-  return Math.sign(o) * (AIM_SOFT + (AIM_EDGE - AIM_SOFT) * (AIM_EASE * u + (1 - AIM_EASE) * u * (2 - u)));
-}
+// The aim's reach from the center: the same 0.012 margin as the drawn blade.
+const AIM_EDGE = 0.488;
 export class Aim {
   constructor() {
     this.origin = null;
     this.sample = null;
     this.x = this.y = this.tx = this.ty = 0.5;
     this.filter = new OneEuro2D();
-    this.ox = this.oy = 0; // integrated offset from the center, clamped just past the edges
+    this.ox = this.oy = 0; // integrated offset from the center, clamped at the edges
     this.packets = [];
     this.offset = null;
     this.jitter = 0.004;
@@ -554,10 +542,10 @@ export class Aim {
     const delta = (a, b) => ((a - b + 540) % 360) - 180;
     const from = this.ref;
     this.ref = sample;
-    this.ox = Math.max(-AIM_REACH, Math.min(AIM_REACH, this.ox - delta(sample.alpha, from.alpha) / 64));
-    this.oy = Math.max(-AIM_REACH, Math.min(AIM_REACH, this.oy - delta(sample.beta, from.beta) / 52));
-    this.tx = 0.5 + softEdge(this.ox);
-    this.ty = 0.5 + softEdge(this.oy);
+    this.ox = Math.max(-AIM_EDGE, Math.min(AIM_EDGE, this.ox - delta(sample.alpha, from.alpha) / 64));
+    this.oy = Math.max(-AIM_EDGE, Math.min(AIM_EDGE, this.oy - delta(sample.beta, from.beta) / 52));
+    this.tx = 0.5 + this.ox;
+    this.ty = 0.5 + this.oy;
     const t = Number.isFinite(sample.t) ? sample.t / 1000 : now,
       lag = now - t;
     // The smallest lag seen is the clock offset; slow drift upward follows clock skew.

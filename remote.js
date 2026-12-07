@@ -2,10 +2,12 @@
 import { SwingDetector } from './swing.js';
 import {GyroPose,motionChannel,wrapDegrees} from './motion.js';
 import { validCard, shareButton } from './share.js';
+import { pageview } from './stats.js';
 import { PLAYER_SLOTS, ROOM_PATTERN, CLIENT_ID_PATTERN, onColor, peerId, setStatus } from './shared.js';
 
 const $ = (id) => document.getElementById(id);
 const room = (new URLSearchParams(location.search).get('room') || '').toUpperCase();
+pageview('/remote', 'SLICE controller');
 const status = $('rm-status');
 const detector = new SwingDetector();
 

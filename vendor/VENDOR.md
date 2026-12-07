@@ -12,6 +12,7 @@ version exact, and means a CDN compromise cannot change what runs on the console
 | `cannon-es-0.20.0.js` | cannon-es 0.20.0 (MIT) | `https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js` | `8HAMvTpIKVSUm51YwbD3bcx0dndQKXZHo52MQN1j03w=` |
 | `peerjs-1.5.5.js` | peerjs 1.5.5 (MIT) | npm `peerjs@1.5.5`, `dist/peerjs.min.js`, wrapped as an ES module | `ihZbpVaua4DjQFpQVr807NcRagKh/4sJ+EO1PRv+U4c=` |
 | `qrcode-1.5.4.js` | qrcode 1.5.4 (MIT) | `https://esm.sh/qrcode@1.5.4` bundle | `RR8nDyADF06eN4iuXgyInezweYTDk2QIsGRPuHWcXZs=` |
+| `goatcounter-count.js` | GoatCounter count.js (ISC) | `https://gc.zgo.at/count.js`, fetched 2026-12-07, unmodified (loaded by `stats.js` as a classic script) | `eSt6vSbB+2rmKQaDPgmjASUeJkGBbmnk+Vq6UY8/4/A=` |
 
 Check them any time:
 

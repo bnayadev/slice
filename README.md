@@ -46,6 +46,15 @@ The repository root is the GitHub Pages publish directory. It includes `index.ht
 
 Pairing uses the public PeerJS signaling service and browser WebRTC data channels. The generated QR code carries a fresh 80-bit room code. Pairing needs internet access and a network that permits WebRTC. Local mouse and touch play remain available when signaling is offline. The console validates input, rate-limits connections and messages, locks the roster during play, and assigns identities and colors locally. Both pages use a Content Security Policy.
 
+## Visitor stats
+
+SLICE counts visits with [GoatCounter](https://www.goatcounter.com) at `bnayadev.goatcounter.com`. It counts page views of `index.html` and `remote.html`, and four events: round started (with the mode), round finished (with the mode), share pressed, and phone connected. GoatCounter sets no cookies.
+
+- **What is sent.** `stats.js` replaces the request count.js would build with a whitelist: a fixed path and title, the event flag, the screen width and a bot flag. No query string (which carries the room code), URL hash, referrer or page title is sent.
+- **Where it comes from.** The script is GoatCounter's `count.js`, vendored unmodified in `vendor/`. The CSP allows connections to `bnayadev.goatcounter.com` only.
+- **What is skipped.** Trailer recordings (`?trailer=1`) and local hosts are not counted.
+- **If it's blocked.** If an ad blocker blocks the script or the endpoint, every call does nothing and the game is unaffected.
+
 ## Models
 
 Every model in `assets/` is built in code by the Blender scripts in `tools/blender/`. Shapes, procedural textures (noise, gradients, bumps) baked to 1024 px WebP maps (base colour, normal, roughness), halves, GLB export and `assets/manifest.json` are all generated. Nothing is downloaded. Rebuild with Blender 5.x (one process at a time):

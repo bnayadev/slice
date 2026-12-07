@@ -8,6 +8,7 @@ import { Dojo } from './scene.js';
 import {Highlight,TrailerBlade} from './cinema.js';
 import {snapshot,ReplayView} from './replay.js';
 import {shareButton} from './share.js';
+import { pageview, track } from './stats.js';
 
 const $ = (id) => document.getElementById(id);
 const room = createRoom(),
@@ -16,6 +17,7 @@ const room = createRoom(),
 let models = placeholders();
 const fallbackMelon=models.fruits.find(f=>f.id==='melon');
 const trailer=new URLSearchParams(location.search).get('trailer')==='1';
+pageview('/', 'SLICE');
 const autoBlade=trailer?new TrailerBlade():null;
 let reel=null,replay=null,intro=null;
 const dojo = new Dojo($('showcase'), $('stage'), $('fx'), models);
@@ -93,6 +95,7 @@ room.on('status', ({ state }) => {
   document.querySelector('.signal').classList.toggle('live', state === 'ready');
   pairing();
 });
+room.on('join', () => track('phone-connected', 'Phone connected'));
 for (const e of ['join', 'leave', 'disconnect', 'reconnect'])
   room.on(e, (r) => {
     aims.delete(r.id);
@@ -207,6 +210,7 @@ function start(forceLocal = false) {
   lastTick = 3;
   pointer = null;
   round = new Round({ mode, players, width: dojo.width, catalog: models.fruits, melon:fallbackMelon, trailer, event: onRound });
+  track('round-start-' + mode, 'Round started: ' + MODES[mode]);
   reel=trailer?null:new Highlight();
   for (const p of players) aims.get(p.id)?.settle();
   room.setLocked(true);
@@ -463,6 +467,7 @@ function onRound(event, data) {
       label(mode === 'classic' ? 'BOMB!' : '−10', '#ffafa1');
       break;
     case 'end':
+      track('round-finish-' + mode, 'Round finished: ' + MODES[mode]);
       phase = 'finish';
       pointer = null;
       remaining = 0.65;

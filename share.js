@@ -1,3 +1,4 @@
+import {track} from './stats.js';
 const modes={arcade:'Arcade',classic:'Classic',duel:'Duel'};
 const art=new Image(); art.src=new URL('./media/dojo.webp',import.meta.url);
 const mark=new Image(); mark.src=new URL('./media/mark.svg',import.meta.url);
@@ -37,6 +38,7 @@ export function shareButton(data, onDemand=false){
     const file=new File([blob],'SLICE-'+data.mode+'-'+data.score+'.png',{type:'image/png'});
     button.disabled=false;
     button.onclick=async()=>{
+      track('share','Share pressed');
       button.disabled=true;
       try{
         if(navigator.canShare?.({files:[file]})){

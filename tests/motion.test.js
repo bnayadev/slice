@@ -5,7 +5,7 @@
 // GyroPose, and the packet it makes is fed to the console's Aim, which places the blade.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { GyroPose, deviceRates } from '../motion.js';
+import { GyroPose, deviceRates, packetAngles } from '../motion.js';
 import { Aim } from '../round.js';
 
 const DEG = Math.PI / 180;
@@ -38,29 +38,47 @@ const GRIPS = [
 // (+Y); tipping the aim up turns around the player's right (+X).
 const MOVES = { left: [0, 60, 0], right: [0, -60, 0], up: [60, 0, 0], down: [-60, 0, 0] };
 
-function run(g, move, { sign = 1, seconds = 0.25, rest = 0.5 } = {}) {
+// deviceorientation's tilt angles for a pose (beta in [-90, 90], as iOS reports them).
+const tiltOf = (R) => {
+  const u = apply(transpose(R), Y);
+  return { beta: Math.asin(Math.max(-1, Math.min(1, u[1]))) / DEG, gamma: Math.atan2(-u[0], u[2]) / DEG };
+};
+// A real hand: options.shake(t) adds the hand's own acceleration (world frame, m/s^2) to the
+// accelerometer during the move, and options.lag delays the deviceorientation tilt by that many
+// samples, as fused orientation lags the raw sensors in fast motion.
+function run(g, move, { sign = 1, seconds = 0.25, rest = 0.5, frames = null, shake = null, lag = 0 } = {}) {
   const pose = new GyroPose(),
     aim = new Aim();
   let R = g.R,
     t = 0,
+    moving = 0,
     packet;
+  const history = [];
   const sample = (worldRate) => {
     const toDevice = transpose(R),
       w = apply(toDevice, worldRate),
-      gravity = apply(toDevice, [0, 9.81 * sign, 0]);
+      hand = worldRate.some((v) => v) && shake ? shake(moving / 60) : [0, 0, 0],
+      gravity = apply(toDevice, [hand[0], 9.81 + hand[1], hand[2]]).map((v) => v * sign);
+    history.push(R);
+    const seen = tiltOf(history[Math.max(0, history.length - 1 - lag)]);
+    pose.orient(seen.beta, seen.gamma);
     // What the browser hands the page: rotationRate alpha/beta/gamma = x/y/z (W3C), as an event.
     const event = { rotationRate: { alpha: w[0], beta: w[1], gamma: w[2] } };
     pose.read(deviceRates(event.rotationRate), t, gravity, g.angle);
-    packet = { type: 'motion', epoch: 1, t, alpha: (pose.yaw % 360 + 360) % 360, beta: pose.pitch, gamma: 0 };
+    packet = { type: 'motion', epoch: 1, t, ...packetAngles(pose), gamma: 0 };
     aim.read(packet, t / 1000);
+    aim.step(1 / 60, t / 1000);
+    frames?.push({ tx: aim.tx, ty: aim.ty, x: aim.x, y: aim.y });
     t += 1000 / 60;
   };
   // Hold still so the gravity filter settles, then press B (recenter), then move.
   for (let i = 0; i < rest * 60; i++) sample([0, 0, 0]);
   pose.reset();
   aim.center();
-  for (let i = 0; i < seconds * 60; i++) {
+  frames?.splice(0);
+  for (let i = 0; i < Math.round(seconds * 60); i++) {
     sample(move);
+    moving++;
     // Turn the phone itself, so the grip changes along the move as it would in the hand.
     const w = apply(transpose(R), move).map((v) => (v * DEG) / 60),
       angle = Math.hypot(...w);
@@ -131,4 +149,88 @@ test('without gravity readings it falls back to the sword grip', () => {
   for (let i = 0; i < 15; i++) pose.read([0, 60, 0], i * 16, null, 0);
   assert.equal(pose.grip, 'upright');
   assert.ok(pose.yaw > 10);
+});
+
+// Extreme tilts from the sword grip. The hand keeps turning one way, far past the screen edge and
+// past straight down or up: the blade must keep going that way, then sit at the edge. It must never
+// jump to the other side (the reference frame used to be re-derived from gravity and flipped).
+const TILTS = {
+  down: { rate: [-90, 0, 0], axis: 'y', sign: 1 },
+  up: { rate: [90, 0, 0], axis: 'y', sign: -1 },
+  left: { rate: [0, 90, 0], axis: 'x', sign: -1 },
+  right: { rate: [0, -90, 0], axis: 'x', sign: 1 },
+};
+// A real sword grip is rarely exactly upright: also start leaning 15 degrees forward and back.
+const START = [
+  ['upright', GRIPS[0]],
+  ['upright leaning forward', { ...GRIPS[0], R: mul(rotX(-15 * DEG), GRIPS[0].R) }],
+  ['upright leaning back', { ...GRIPS[0], R: mul(rotX(15 * DEG), GRIPS[0].R) }],
+];
+for (const [name, tilt] of Object.entries(TILTS)) {
+  for (const degrees of [30, 60, 90, 120, 150]) for (const [start, grip] of START) {
+    test(start + ' grip, ' + name + ' ' + degrees + ' degrees: same direction all the way, then held at the edge', () => {
+      const frames = [];
+      run(grip, tilt.rate, { seconds: degrees / 90, frames });
+      const other = tilt.axis === 'x' ? 'y' : 'x',
+        target = 't' + tilt.axis;
+      let last = 0;
+      frames.forEach((f, i) => {
+        const along = (f[target] - 0.5) * tilt.sign,
+          drawn = (f[tilt.axis] - 0.5) * tilt.sign;
+        // The target only ever moves the hand's way (or rests against the edge).
+        assert.ok(along >= last - 1e-9, 'frame ' + i + ': target went back, ' + last.toFixed(4) + ' -> ' + along.toFixed(4));
+        last = along;
+        // The drawn blade never crosses to the other half of the screen.
+        assert.ok(drawn > -0.01, 'frame ' + i + ': blade on the wrong side: ' + f[tilt.axis].toFixed(3));
+        // The other axis stays put.
+        assert.ok(Math.abs(f['t' + other] - 0.5) < 0.02, 'frame ' + i + ': ' + other + ' drifted to ' + f['t' + other].toFixed(3));
+      });
+      // Up/down reaches the edge (0.488) by 26 degrees; sideways by 35, easing in from 26.
+      assert.ok(last > (degrees === 30 && tilt.axis === 'x' ? 0.43 : 0.48), 'at the edge after ' + degrees + ' degrees: ' + last.toFixed(3));
+    });
+    test(start + ' grip, ' + name + ' ' + degrees + ' degrees with a real hand (shake, lagging tilt): never flips', () => {
+      const frames = [],
+        T = degrees / 90;
+      // The flick: the hand pushes the phone the way it tilts, then brakes it, up to 8 m/s^2.
+      const push = (t) => {
+        const k = 8 * Math.sin((2 * Math.PI * t) / T),
+          d = { down: [0, -0.7, -0.7], up: [0, 0.7, -0.7], left: [-1, 0, 0], right: [1, 0, 0] }[name];
+        return d.map((v) => v * k);
+      };
+      run(grip, tilt.rate, { seconds: T, frames, shake: push, lag: 9 });
+      let last = 0;
+      frames.forEach((f, i) => {
+        const along = (f['t' + tilt.axis] - 0.5) * tilt.sign;
+        assert.ok(along >= last - 1e-9, 'frame ' + i + ': target went back, ' + last.toFixed(4) + ' -> ' + along.toFixed(4));
+        last = along;
+        assert.ok((f[tilt.axis] - 0.5) * tilt.sign > -0.01, 'frame ' + i + ': blade on the wrong side');
+      });
+      assert.ok(last > (degrees === 30 && tilt.axis === 'x' ? 0.43 : 0.48), 'at the edge: ' + last.toFixed(3));
+    });
+  }
+}
+
+
+test('gravity slowly corrects gyro drift, without moving the aim', () => {
+  const pose = new GyroPose();
+  // Upright and still, but the gyro reports a 3 deg/s roll bias for 20 s (60 degrees uncorrected).
+  for (let i = 0; i < 20 * 60; i++) pose.read([0, 0, 3], i * 1000 / 60, [0, 9.81, 0], 0);
+  const tilt = (Math.acos(Math.max(-1, Math.min(1, pose.up[1]))) * 180) / Math.PI;
+  assert.ok(tilt < 3, 'tilt estimate stays near the truth: ' + tilt.toFixed(2) + ' degrees');
+  assert.equal(pose.grip, 'upright');
+  // A roll is neither yaw nor pitch for an upright phone: the blade does not drift either.
+  assert.ok(Math.abs(pose.yaw) < 1 && Math.abs(pose.pitch) < 1, 'aim ' + pose.yaw + ', ' + pose.pitch);
+});
+
+test('a contradicting tilt reading during a move never flips the gravity sign', () => {
+  const pose = new GyroPose();
+  for (let i = 0; i < 30; i++) pose.read([0, 0, 0], i * 16, [0, 9.81, 0], 0);
+  const sign = pose.sign;
+  // A fast move while deviceorientation (lagging) says the opposite, many times over.
+  for (let i = 0; i < 60; i++) {
+    pose.read([-200, 0, 0], 480 + i * 16, [0, 9.81, 0], 0);
+    pose.orient(-90, 0);
+  }
+  assert.equal(pose.sign, sign);
+  assert.ok(pose.pitch < -150, 'kept pitching down: ' + pose.pitch);
 });

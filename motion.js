@@ -36,58 +36,111 @@ export function deviceRates(rate) {
   if (!rate || ![rate.alpha, rate.beta, rate.gamma].some(Number.isFinite)) return null;
   return [rate.alpha || 0, rate.beta || 0, rate.gamma || 0];
 }
+// The aim as sent in a motion packet. The console only uses the change between packets, so the
+// angles can be folded into range for the wire without the blade ever wrapping.
+export const packetAngles = (pose) => ({ alpha: ((pose.yaw % 360) + 360) % 360, beta: wrapDegrees(pose.pitch) });
 export const GRIPS = ['upright', 'upside-down', 'landscape', 'flat', 'face-down'];
-// Aims the blade from the gyro in any grip. It keeps "up" in the phone's own axes (gravity from
-// accelerationIncludingGravity, low-pass filtered and carried through fast turns by the gyro), then
-// splits each rotation rate into world-frame parts:
+// Quaternions [x, y, z, w]. q maps the phone's axes into the reference frame captured at B.
+const qmul = (a, b) => [
+  a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+  a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+  a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+];
+const qconj = (q) => [-q[0], -q[1], -q[2], q[3]];
+export function qrotate(q, v) {
+  const u = [q[0], q[1], q[2]],
+    t = scale(cross(u, v), 2);
+  return add(add(v, scale(t, q[3])), cross(u, t));
+}
+// The rotation whose matrix has these rows (an orthonormal, right-handed frame in device axes).
+function qrows([r, u, b]) {
+  const [m00, m01, m02] = r,
+    [m10, m11, m12] = u,
+    [m20, m21, m22] = b,
+    tr = m00 + m11 + m22;
+  let q;
+  if (tr > 0) {
+    const s = Math.sqrt(tr + 1) * 2;
+    q = [(m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, s / 4];
+  } else if (m00 > m11 && m00 > m22) {
+    const s = Math.sqrt(1 + m00 - m11 - m22) * 2;
+    q = [s / 4, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s];
+  } else if (m11 > m22) {
+    const s = Math.sqrt(1 + m11 - m00 - m22) * 2;
+    q = [(m01 + m10) / s, s / 4, (m12 + m21) / s, (m02 - m20) / s];
+  } else {
+    const s = Math.sqrt(1 + m22 - m00 - m11) * 2;
+    q = [(m02 + m20) / s, (m12 + m21) / s, s / 4, (m10 - m01) / s];
+  }
+  const n = Math.hypot(...q);
+  return q.map((v) => v / n);
+}
+// The player's right, horizontal, in device axes, for a phone whose up (device axes) is u: the
+// screen's horizontal edge when the phone stands (sword grip, landscape), the screen's right edge
+// for screen.orientation when it lies flat, blended in between. Used only when B captures the
+// frame, never during a move.
+function rightAxis(u, angle) {
+  const standing = cross(u, [0, 0, 1]),
+    sr = screenAxes(angle).right,
+    flat = add(sr, scale(u, -dot(sr, u))),
+    r = unit(add(standing, scale(flat, u[2] * u[2]))) || unit(flat) || unit(cross([0, 1, 0], u)) || [1, 0, 0];
+  return unit(add(r, scale(u, -dot(r, u)))) || [1, 0, 0];
+}
+// Aims the blade from the gyro in any grip.
+// When B is pressed (and at connect) it captures a reference frame once, as a quaternion: world up
+// from the filtered gravity, the player's right (horizontal) and the direction toward the player.
+// From then on the gyro is integrated as a quaternion, and each rotation rate is measured around
+// those fixed axes:
 //   yaw   = rotation around up             -> blade left/right (positive = left)
-//   pitch = rotation around the player's right, a horizontal axis -> blade up/down (positive = up)
-// The player's right is the screen's horizontal edge (up x screen normal) when the phone stands
-// upright in any roll (sword grip, landscape), and the screen's right edge for screen.orientation
-// when it lies flat; the two blend as the phone tips over. B (reset) zeroes the aim, not the grip.
+//   pitch = rotation around the player's right -> blade up/down (positive = up)
+// Nothing is re-derived mid-move, so there is no angle at which an axis flips: tilting down 150
+// degrees keeps pitching down. Gravity only nudges the tilt slowly against gyro drift, and that
+// nudge never moves the aim. The gravity sign check only acts while the phone is still.
 export class GyroPose {
   constructor() {
-    this.up = null;
+    this.q = null; // phone -> reference frame; null until captured
     this.sign = 1; // -1 on browsers whose accelerationIncludingGravity points down
     this.votes = 0;
-    this.gravitySeen = false;
+    this.raw = null; // last accelerometer direction, as measured
+    this.weight = 0; // how much that reading looks like gravity alone, 0..1
+    this.still = false;
     this.grip = 'upright';
     this.reset();
   }
+  // B: recenter the aim and capture the reference frame again on the next sample.
   reset() {
     this.time = null;
     this.yaw = this.pitch = 0;
+    this.capture = true;
   }
-  // Tilt from deviceorientation, only to check which way the gravity readings point.
+  // Up in the phone's axes: carried by the gyro since the capture.
+  get up() {
+    return this.q ? qrotate(qconj(this.q), [0, 1, 0]) : this.measured() || [0, 1, 0];
+  }
+  measured() {
+    return this.raw && scale(this.raw, this.sign);
+  }
+  // Tilt from deviceorientation, only to check which way the gravity readings point. It counts only
+  // while the phone is still, and a change takes effect by capturing the frame again there.
   orient(beta, gamma) {
-    if (!this.gravitySeen || !Number.isFinite(beta) || !Number.isFinite(gamma)) return;
+    if (!this.raw || !this.still || !Number.isFinite(beta) || !Number.isFinite(gamma)) return;
     const agree = dot(this.raw, tiltUp(beta, gamma));
     if (Math.abs(agree) > 0.6) this.votes = Math.max(-8, Math.min(8, this.votes + Math.sign(agree)));
     const sign = this.votes <= -4 ? -1 : this.votes >= 4 ? 1 : this.sign;
     if (sign !== this.sign) {
       this.sign = sign;
-      this.up = scale(this.raw, sign);
+      this.q = null;
+      this.capture = true;
     }
   }
   gravity(g) {
+    this.weight = 0;
     if (!g || !g.every(Number.isFinite)) return;
     const m = Math.hypot(g[0], g[1], g[2]);
     if (m < 4 || m > 16) return; // mid-swing: trust the gyro
     this.raw = scale(g, 1 / m);
-    this.gravitySeen = true;
-    const seen = scale(this.raw, this.sign);
-    // Low-pass toward the measured up, more strongly when the reading is close to 1 g.
-    const k = 0.08 * Math.max(0, 1 - Math.abs(m - G) / 4);
-    this.up = this.up ? unit(add(this.up, scale(add(seen, scale(this.up, -1)), k))) || seen : seen;
-  }
-  // The player's right, horizontal, in device axes.
-  right(angle) {
-    const u = this.up,
-      standing = cross(u, [0, 0, 1]), // length = how upright the phone stands
-      sr = screenAxes(angle).right,
-      flat = add(sr, scale(u, -dot(sr, u))),
-      w = u[2] * u[2];
-    return unit(add(standing, scale(flat, w))) || unit(flat) || [1, 0, 0];
+    this.weight = Math.max(0, 1 - Math.abs(m - G) / 2);
   }
   // How the phone itself is held, whatever the page's orientation.
   detect() {
@@ -97,22 +150,43 @@ export class GyroPose {
     if (Math.abs(y) >= Math.abs(x)) return y > 0 ? 'upright' : 'upside-down';
     return 'landscape';
   }
+  frame(angle) {
+    const u = unit(this.up) || [0, 1, 0],
+      r = rightAxis(u, angle);
+    this.q = qrows([r, u, cross(r, u)]);
+    this.capture = false;
+  }
   // rate: deg/s around the device's x, y, z axes = rotationRate alpha, beta, gamma.
   read(rate, t, gravity, angle = 0) {
     if (!rate || !rate.every(Number.isFinite)) return false;
-    if (gravity) this.gravity(gravity);
-    if (!this.up) this.up = [0, 1, 0]; // no tilt yet: assume the sword grip
+    this.gravity(gravity);
+    const speed = Math.hypot(...rate);
+    this.still = speed < 15 && this.weight > 0.5;
+    if (!this.q || this.capture) this.frame(angle);
     const dt = (t - this.time) / 1000,
       first = this.time === null;
     this.time = t;
     this.grip = this.detect();
     if (first || dt <= 0 || dt > 0.12) return true;
-    const w = rate;
-    // A world-fixed vector seen from the phone turns against the phone's rotation: dv/dt = v x w.
-    this.up = unit(add(this.up, scale(cross(this.up, w), dt * DEG))) || this.up;
-    if (Math.hypot(...w) < 0.18) return true;
-    this.yaw = wrapDegrees(this.yaw + dot(w, this.up) * dt);
-    this.pitch = Math.max(-89, Math.min(89, this.pitch + dot(w, this.right(angle)) * dt));
+    // Drift: turn the estimate slowly toward measured gravity (about 2 s), by a rate that never
+    // reaches the aim. Opposite vectors give no turn at all, so it cannot flip anything.
+    const seen = this.measured(),
+      fix = seen && this.weight ? scale(cross(seen, this.up), 0.5 * this.weight / (1 + speed / 90)) : [0, 0, 0],
+      w = add(scale(rate, DEG), fix),
+      a = Math.hypot(...w) * dt;
+    const before = this.q;
+    if (a > 1e-12) {
+      const k = Math.sin(a / 2) / (a / dt);
+      this.q = qmul(this.q, [w[0] * dt * k, w[1] * dt * k, w[2] * dt * k, Math.cos(a / 2)]);
+      const n = Math.hypot(...this.q);
+      this.q = this.q.map((v) => v / n);
+    }
+    if (speed < 0.18) return true;
+    // The rate in the reference frame, halfway through the step: x = around the player's right,
+    // y = around up. No wrapping and no clamping here; the console clamps at the screen edge.
+    const turn = add(qrotate(before, rate), qrotate(this.q, rate));
+    this.yaw += (turn[1] / 2) * dt;
+    this.pitch += (turn[0] / 2) * dt;
     return true;
   }
 }

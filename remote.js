@@ -1,6 +1,6 @@
 ﻿import { Peer } from 'peerjs';
 import { SwingDetector } from './swing.js';
-import {GyroPose,deviceRates,motionChannel,wrapDegrees} from './motion.js';
+import {GyroPose,deviceRates,motionChannel,packetAngles,wrapDegrees} from './motion.js';
 import { validCard, shareButton } from './share.js';
 import { pageview } from './stats.js';
 import { PLAYER_SLOTS, ROOM_PATTERN, CLIENT_ID_PATTERN, onColor, peerId, setStatus } from './shared.js';
@@ -301,7 +301,7 @@ function samplePose(t,yaw,pitch,source){
   const interval=t-lastSensor;
   if(lastSensor!==null && interval>2 && interval<100)period+=(interval-period)*.14;
   lastSensor=t;motionReady=true;motionBadge.hidden=true;
-  latest={type:'motion',source,grip:source==='gyro'?gyro.grip:'tilt',epoch,t,alpha:(yaw%360+360)%360,beta:pitch,gamma:0,...acceleration,hz:Math.round(1000/period)};
+  latest={type:'motion',source,grip:source==='gyro'?gyro.grip:'tilt',epoch,t,...packetAngles({yaw,pitch}),gamma:0,...acceleration,hz:Math.round(1000/period)};
 }
 function pump(){
   if(document.hidden)return;
@@ -352,8 +352,8 @@ function onOrientation(event) {
   const old=previousOrientation;
   previousOrientation={alpha:event.alpha,beta:event.beta};
   if(old){
-    gyro.yaw=wrapDegrees(gyro.yaw+wrapDegrees(event.alpha-old.alpha));
-    gyro.pitch=wrapDegrees(gyro.pitch+wrapDegrees(event.beta-old.beta));
+    gyro.yaw+=wrapDegrees(event.alpha-old.alpha);
+    gyro.pitch+=wrapDegrees(event.beta-old.beta);
   }
   samplePose(event.timeStamp,gyro.yaw,gyro.pitch,'relative');
 }

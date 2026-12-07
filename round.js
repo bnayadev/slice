@@ -346,7 +346,7 @@ export class Round {
     if (!stroke || time - stroke.last > 0.16 || ux * stroke.ux + uy * stroke.uy < -0.15) {
       stroke = { count: 0, last: time, ux, uy, id: ++this.strokeSerial };
       this.strokes.set(playerId, stroke);
-      this.event('swing', { playerId });
+      this.event('swing', { playerId,speed:length/Math.max(.001,sampleDt) });
     }
     Object.assign(stroke, { last: time, ux, uy });
     const hits = [];
@@ -449,6 +449,7 @@ export class Aim {
     this.offset = null;
     this.jitter = 0.004;
     this.interval = 1 / 60;
+    this.vx=this.vy=0;
   }
   center() {
     this.origin = this.sample;
@@ -456,14 +457,21 @@ export class Aim {
     this.fx.reset();
     this.fy.reset();
     this.packets.length = 0;
+    this.vx=this.vy=0;
   }
   settle() {
     const last = this.packets.at(-1);
     this.x = last ? last.x : this.tx;
     this.y = last ? last.y : this.ty;
     if (last) this.packets = [last];
+    this.vx=this.vy=0;
   }
   read(sample, now = clock()) {
+    if(sample.epoch!==undefined && sample.epoch!==this.epoch){
+      this.center();this.origin={alpha:0,beta:0};this.epoch=sample.epoch;
+    }
+    const previous=this.packets.at(-1);
+    if(previous && Number.isFinite(sample.t)&&sample.t/1000<=previous.sensor)return;
     this.sample = sample;
     if (!this.origin) this.center();
     const delta = (a, b) => ((a - b + 540) % 360) - 180;
@@ -476,11 +484,11 @@ export class Aim {
     if (this.offset === null || lag < this.offset) this.offset = lag;
     else this.offset += (lag - this.offset) * 0.004;
     this.jitter += (Math.min(0.08, lag - this.offset) - this.jitter) * 0.06;
-    const at = t + this.offset,
+    const at = Number.isFinite(sample.mapped)?Math.min(now,sample.mapped/1000):t + this.offset,
       prev = this.packets.at(-1);
     if (prev && at <= prev.t) return;
     if (prev) this.interval += (Math.min(0.1, at - prev.t) - this.interval) * 0.1;
-    this.packets.push({ t: at, x: this.fx.filter(this.tx, t), y: this.fy.filter(this.ty, t) });
+    this.packets.push({ t: at, sensor:t, x: this.fx.filter(this.tx, t), y: this.fy.filter(this.ty, t) });
     if (this.packets.length > 16) this.packets.shift();
   }
   step(dt, now = clock()) {
@@ -491,16 +499,17 @@ export class Aim {
       this.y += (this.ty - this.y) * k;
       return;
     }
-    const at = now - Math.min(0.06, Math.max(0.008, this.interval + 2 * this.jitter)),
+    const at = now - Math.min(0.040, Math.max(0.015, this.interval + 1.5 * this.jitter)),
       last = p.at(-1);
     let x, y;
     if (at <= p[0].t) ({ x, y } = p[0]);
     else if (at >= last.t) {
       const prev = p.at(-2),
-        ahead = Math.min(at - last.t, 0.035);
+        gap=at-last.t, ahead=Math.min(.035,gap)+.035*(1-Math.exp(-Math.max(0,gap-.035)/.035));
       const span = prev ? last.t - prev.t : 0;
-      x = last.x + (span > 0 ? ((last.x - prev.x) / span) * ahead * 0.6 : 0);
-      y = last.y + (span > 0 ? ((last.y - prev.y) / span) * ahead * 0.6 : 0);
+      const velocity=axis=>span>0?Math.max(-5,Math.min(5,(last[axis]-prev[axis])/span)):0;
+      x = last.x + velocity('x')*ahead;
+      y = last.y + velocity('y')*ahead;
     } else {
       let i = p.length - 1;
       while (p[i - 1].t > at) i--;
@@ -510,7 +519,12 @@ export class Aim {
       x = a.x + (b.x - a.x) * u;
       y = a.y + (b.y - a.y) * u;
     }
-    this.x = Math.max(0.012, Math.min(0.988, x));
-    this.y = Math.max(0.012, Math.min(0.988, y));
+    // Analytic underdamped spring, stable at both 30 and 144 Hz.
+    const h=Math.min(.05,dt),decay=Math.exp(-63*h),c=Math.cos(52*h),s=Math.sin(52*h);
+    for(const [axis,v,target] of [['x','vx',x],['y','vy',y]]){
+      const offset=this[axis]-target,vel=this[v];
+      this[axis]=Math.max(.012,Math.min(.988,target+decay*(offset*c+(vel+63*offset)*s/52)));
+      this[v]=decay*(vel*c-(63*vel+(63*63+52*52)*offset)*s/52);
+    }
   }
 }

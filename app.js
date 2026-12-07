@@ -411,7 +411,7 @@ function onRound(event, data) {
       if(data.kind==='boss')label('BOSS MELON · 5 HITS','#d5f986');
       break;
     case 'swing':
-      sfx.play('swing');
+      sfx.play('swing',{speed:data.speed});
       break;
     case 'remove':
       dojo.remove(data);
@@ -438,6 +438,7 @@ function onRound(event, data) {
       else if (data.critical) label('CRITICAL ×2', '#ffe396');
       break;
     case 'combo':
+      ctx.vibrate(data.playerId,85);
       if(data.count===4)dojo.lens.splash(data.f.def.juice,14);
       label(data.stop ? 'TIME COMBO ×' + data.count : data.count + '× COMBO', data.stop ? '#bfe9ff' : '#6effde');
       sfx.play('combo', { count: data.count });

@@ -10,6 +10,7 @@
 
 import { GAME_BUTTONS, REMOTE_BUTTONS, createEmitter } from './shared.js';
 
+import {motionOverlay} from './motion.js';
 const KEYMAPS = [
   { index: 0, A: 'Space', up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', B: 'Slash', plus: 'Equal', minus: 'Minus' },
   { index: 1, A: 'Enter', up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', B: 'KeyF', plus: 'KeyE', minus: 'KeyQ' },
@@ -33,6 +34,7 @@ const unit = (x, y, z) => {
 };
 
 export function createInput(room, { keyboard = true } = {}) {
+  if(new URLSearchParams(location.search).get('debug')==='1')motionOverlay(room);
   const bus = createEmitter();
   const held = new Map();     // playerId -> Set of buttons currently down
   const keyDown = new Map();  // key code -> time it went down
@@ -79,6 +81,7 @@ export function createInput(room, { keyboard = true } = {}) {
           ax: num(msg.ax, -200, 200), ay: num(msg.ay, -200, 200), az: num(msg.az, -200, 200),
           // The phone's own sample time (ms); lets the console space packets by when they were measured.
           ...(Number.isFinite(msg.t) ? { t: num(msg.t, 0, 1e10) } : {}),
+          ...(Number.isSafeInteger(msg.seq)?{epoch:msg.epoch,seq:msg.seq,mapped:msg.mapped}:{}),
         });
         return;
       default:

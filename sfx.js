@@ -106,8 +106,8 @@ export function createSfx({ context } = {}) {
       noise(c, t, { type: 'bandpass', from: 300, to: 2400, q: 1.1, dur: 0.34, gain: 1.0, attack: 0.12 });
     },
     // Sharp slash: rises then falls, like a racket or glove cutting the air.
-    swing(c, t) {
-      const pitch=.8+Math.random()*.4;
+    swing(c, t,{speed=10}={}) {
+      const pitch=.75+Math.min(.85,speed*.029);
       noise(c, t, { type: 'bandpass', from: 700*pitch, to: 3400*pitch, q: 1.7, dur: 0.09, gain: 0.42, attack: 0.025 });
       noise(c, t + 0.075, { type: 'bandpass', from: 3400*pitch, to: 800*pitch, q: 1.7, dur: 0.1, gain: 0.3, attack: 0.01 });
     },

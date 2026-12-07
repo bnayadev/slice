@@ -6,50 +6,24 @@
 //   path.prune(now);                   // forget points older than the trail
 //   path.drawn                         // every point to draw, oldest first
 //
-// The path is a centripetal Catmull-Rom spline through the samples. The newest piece is drawn at
-// once with an extrapolated end, so the blade never waits for the next sample, and that piece is
-// what gets cut: the round cuts exactly what is on screen at that moment. When the next sample
-// arrives, the piece is finalized with its real neighbour so the trail stays smooth through every
-// sample; that only refines how the past is drawn (by a pixel or two) and is never cut again, so
-// nothing that flies into the blade's wake afterwards can be hit.
-
+// Each cubic segment is final when emitted. Its initial tangent continues the previous stroke.
 export const TRAIL_LIFE = 0.13; // seconds a point stays on screen
 const STEP = 0.07; // world units between curve points (the playfield is 10 units tall)
 const MAX_PIECES = 32;
 
-function knot(a, b) {
-  return Math.max(1e-4, Math.sqrt(Math.hypot(b.x - a.x, b.y - a.y)));
-}
-// Centripetal Catmull-Rom between p1 and p2 at u in [0, 1] (Barry-Goldman form).
-function catmull(p0, p1, p2, p3, u) {
-  const t1 = knot(p0, p1),
-    t2 = t1 + knot(p1, p2),
-    t3 = t2 + knot(p2, p3),
-    t = t1 + (t2 - t1) * u;
-  const lerp = (a, b, ta, tb) => {
-    const k = (t - ta) / (tb - ta);
-    return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
-  };
-  const a1 = lerp(p0, p1, 0, t1),
-    a2 = lerp(p1, p2, t1, t2),
-    a3 = lerp(p2, p3, t2, t3);
-  const b1 = lerp(a1, a2, 0, t2),
-    b2 = lerp(a2, a3, t1, t3);
-  return lerp(b1, b2, t1, t2);
-}
-
-function piece(p0, p1, p2, p3) {
-  const n = Math.max(1, Math.min(MAX_PIECES, Math.ceil(Math.hypot(p2.x - p1.x, p2.y - p1.y) / STEP)));
-  const out = [];
-  for (let k = 1; k <= n; k++) {
-    const u = k / n,
-      q = k === n ? { x: p2.x, y: p2.y } : catmull(p0, p1, p2, p3, u);
-    q.t = p1.t + (p2.t - p1.t) * u;
-    out.push(q);
+function piece(p0,p1,p2) {
+  const dx=p2.x-p1.x,dy=p2.y-p1.y,length=Math.hypot(dx,dy);
+  const prior=Math.hypot(p1.x-p0.x,p1.y-p0.y);
+  const scale=Math.min(2,length/(prior||1));
+  const tx=prior?(p1.x-p0.x)*scale:dx,ty=prior?(p1.y-p0.y)*scale:dy;
+  const count=Math.max(1,Math.min(MAX_PIECES,Math.ceil(length/STEP)));
+  const points=[];
+  for(let i=1;i<=count;i++){
+    const u=i/count,bend=u*(1-u)*(1-u);
+    points.push({x:p1.x+u*dx+bend*(tx-dx),y:p1.y+u*dy+bend*(ty-dy),t:p1.t+u*(p2.t-p1.t)});
   }
-  return out;
+  return points;
 }
-const mirror = (a, b) => ({ x: 2 * a.x - b.x, y: 2 * a.y - b.y });
 const chain = (from, points) => points.map((q, i) => [i ? points[i - 1] : from, q]);
 
 export class BladePath {
@@ -84,14 +58,9 @@ export class BladePath {
     }
     const p2 = s.at(-1),
       p1 = s.at(-2);
-    if (s.length >= 3) {
-      // Finalize the previous piece (drawing only) now that its far neighbour is known.
-      const a = s.at(-3),
-        before = s.length >= 4 ? s.at(-4) : mirror(a, p1);
-      this.points.push(...piece(before, a, p1, p2));
-    }
-    const p0 = s.length >= 3 ? s.at(-3) : mirror(p1, p2);
-    this.tail = piece(p0, p1, p2, mirror(p2, p1));
+    this.points.push(...this.tail);
+    const p0 = s.at(-3) || p1;
+    this.tail = piece(p0, p1, p2);
     return chain(p1, this.tail);
   }
   prune(now, life = TRAIL_LIFE) {
@@ -109,12 +78,14 @@ export class BladePath {
 
 // One Euro filter (Casiez et al. 2012): heavy smoothing when still, almost none when moving fast.
 export class OneEuro {
-  constructor(minCutoff = 1.4, beta = 7, dCutoff = 1.2) {
+  // Normalized screen units. Calibrated on 50 Hz UCI HAR gyro windows (standing and moving).
+  constructor(minCutoff = .85, beta = 48, dCutoff = 7) {
     Object.assign(this, { minCutoff, beta, dCutoff });
     this.reset();
   }
   reset() {
     this.x = null;
+    this.raw=null;
     this.dx = 0;
     this.t = null;
   }
@@ -125,14 +96,17 @@ export class OneEuro {
   filter(value, t) {
     if (this.x === null) {
       this.x = value;
+      this.raw=value;
       this.t = t;
       return value;
     }
     const dt = Math.max(1e-3, Math.min(0.25, t - this.t));
     this.t = t;
-    const dx = (value - this.x) / dt;
+    const dx = (value - this.raw) / dt;
+    this.raw=value;
     this.dx += (dx - this.dx) * OneEuro.alpha(this.dCutoff, dt);
-    const cutoff = this.minCutoff + this.beta * Math.abs(this.dx);
+    const speed=Math.abs(this.dx);
+    const cutoff = this.minCutoff + 3*Math.min(.2,speed) + this.beta*Math.max(0,speed-.2);
     this.x += (value - this.x) * OneEuro.alpha(cutoff, dt);
     return this.x;
   }
@@ -151,7 +125,6 @@ export function drawRibbon(c, points, now, project, width, color, life = TRAIL_L
     if (now - p.t < life) run.push(p);
     else if (run.length) run.push(p);
   }
-  if (tip && run.length) run.push(tip);
   flush();
 }
 function ribbon(c, run, now, project, width, color, life) {

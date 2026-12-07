@@ -1,5 +1,6 @@
 ﻿import { Peer } from 'peerjs';
 import { SwingDetector } from './swing.js';
+import {GyroPose,motionChannel,wrapDegrees} from './motion.js';
 import { validCard, shareButton } from './share.js';
 import { PLAYER_SLOTS, ROOM_PATTERN, CLIENT_ID_PATTERN, onColor, peerId, setStatus } from './shared.js';
 
@@ -27,6 +28,7 @@ let retries = 0;
 let retryTimer = null;
 let started = false;
 let identity = null;
+let stream=null,epoch=0,sequence=0;
 
 function send(message) {
   if (!conn?.open) return false;
@@ -72,7 +74,11 @@ function press(name, el) {
   held.add(name);
   el?.classList.add('pressed');
   feedback(name);
-  send({ type: 'button', button: name, pressed: true });
+  if(name==='B'){
+    const heldOrientation=previousOrientation;
+    epoch++;resetPose();previousOrientation=heldOrientation;
+  }
+  send({ type: 'button', button: name, pressed: true, ...(name==='B'?{epoch}:{}) });
 }
 
 function release(name, el) {
@@ -218,9 +224,16 @@ function connect() {
   attempt.on('open', () => {
     const channel = attempt.connect(peerId(room), { reliable: true, serialization: 'json' });
     conn = channel;
-    channel.on('open', () => channel.send({ type: 'hello', clientId }));
+    channel.on('open', () => {
+      if(attempt!==peer)return;
+      epoch=sequence=0;resetPose();stream=motionChannel(channel);
+      channel.send({ type: 'hello', clientId,motionVersion:2 });
+    });
     channel.on('data', (message) => {
       if (peer !== attempt || !message) return;
+      if(message.type==='clock' && Number.isFinite(message.at)){
+        const received=performance.now();send({type:'clock',at:message.at,received,sent:performance.now()});return;
+      }
       if (message.type === 'full' || message.type === 'locked') {
         clearTimeout(timeout);
         peer = null;
@@ -277,7 +290,25 @@ $('rm-reconnect').addEventListener('click', () => {
 let motionListening = false;
 let motionReady = false;
 let gravity = null;
-let lastMotionSent = -Infinity;
+const gyro=new GyroPose();
+let latest=null,previousOrientation=null,lastGyro=-Infinity,lastSensor=null,period=1000/60,lastSent=null,pumpTimer;
+function resetPose(){
+  gyro.reset();latest=null;lastSent=null;previousOrientation=null;lastSensor=null;
+}
+function samplePose(t,yaw,pitch,source){
+  const interval=t-lastSensor;
+  if(lastSensor!==null && interval>2 && interval<100)period+=(interval-period)*.14;
+  lastSensor=t;motionReady=true;motionBadge.hidden=true;
+  latest={type:'motion',source,epoch,t,alpha:(yaw%360+360)%360,beta:pitch,gamma:0,...acceleration,hz:Math.round(1000/period)};
+}
+function pump(){
+  if(document.hidden)return;
+  if(latest && latest!==lastSent && stream?.readyState==='open' && stream.bufferedAmount<2048){
+    try{stream.send(JSON.stringify({...latest,seq:sequence++}));lastSent=latest}catch{}
+  }
+  // Reserve capacity for reliable controls under the shared 150-message/s room limit.
+  pumpTimer=setTimeout(pump,Math.max(1000/120,Math.min(50,period)));
+}
 let acceleration = { ax: 0, ay: 0, az: 0 };
 const motionBadge = $('rm-motion');
 
@@ -304,18 +335,21 @@ function onMotion(event) {
   if (swing) send({ type: 'swing', speed: swing.speed, direction: swing.direction });
 
   acceleration = { ax, ay, az };
+  if(hasRotation && gyro.read({alpha:rz,beta:rx,gamma:ry},event.timeStamp,raw)){
+    lastGyro=event.timeStamp;
+    samplePose(lastGyro,gyro.yaw,gyro.pitch,'gyro');
+  }
 }
 
 function onOrientation(event) {
-  const round = (v) => (Number.isFinite(v) ? Math.round(v * 50) / 50 : 0);
-  if (![event.alpha, event.beta].every(Number.isFinite)) return;
-  motionReady = true;
-  motionBadge.hidden = true;
-  // Send every sensor reading the phone gives (capped near 100 Hz, inside the console's flood limit),
-  // stamped with when it was measured so the console can space them correctly.
-  if (event.timeStamp - lastMotionSent < 9.5 || (conn?.dataChannel?.bufferedAmount ?? 0) > 4096) return;
-  lastMotionSent = event.timeStamp;
-  send({ type: 'motion', alpha: round(event.alpha), beta: round(event.beta), gamma: round(event.gamma), ...acceleration, t: Math.round(event.timeStamp * 10) / 10 });
+  if(event.absolute || lastGyro!==-Infinity || ![event.alpha,event.beta].every(Number.isFinite))return;
+  const old=previousOrientation;
+  previousOrientation={alpha:event.alpha,beta:event.beta};
+  if(old){
+    gyro.yaw=wrapDegrees(gyro.yaw+wrapDegrees(event.alpha-old.alpha));
+    gyro.pitch=wrapDegrees(gyro.pitch+wrapDegrees(event.beta-old.beta));
+  }
+  samplePose(event.timeStamp,gyro.yaw,gyro.pitch,'relative');
 }
 
 function showMotionBadge(text) {
@@ -324,7 +358,7 @@ function showMotionBadge(text) {
 }
 
 async function enableMotion() {
-  if (!window.DeviceOrientationEvent) {
+  if (!window.DeviceMotionEvent && !window.DeviceOrientationEvent) {
     showMotionBadge('This browser has no motion sensors. Buttons still work.');
     return false;
   }
@@ -346,6 +380,7 @@ async function enableMotion() {
     motionListening = true;
     window.addEventListener('devicemotion', onMotion);
     window.addEventListener('deviceorientation', onOrientation);
+    pump();
   }
   setTimeout(() => { if (!motionReady) showMotionBadge('No motion detected yet. Move your phone, or tap to retry.'); }, 2500);
   return true;
@@ -355,14 +390,21 @@ motionBadge.addEventListener('click', () => { motionBadge.hidden = true; enableM
 
 // ---------- start gate (a tap is required to unlock motion, sound and vibration) ----------
 
-let wakeLock = null;
+let wakeLock = null,requestingWake=false;
 async function keepAwake() {
-  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* not supported or denied */ }
+  if(requestingWake||document.hidden||wakeLock&&!wakeLock.released)return;
+  requestingWake=true;
+  try {
+    wakeLock = await navigator.wakeLock?.request('screen');
+    wakeLock?.addEventListener('release',()=>{if(started&&!document.hidden)setTimeout(keepAwake,1500)},{once:true});
+  } catch { /* browser or OS denied it */ }
+  finally{requestingWake=false}
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) releaseAll();
-  else if (started) keepAwake();
+  clearTimeout(pumpTimer);
+  if (document.hidden){releaseAll();gyro.time=null;lastSensor=null;latest=null}
+  else if (started){keepAwake();if(motionListening)pump()}
 });
 
 $('rm-start').addEventListener('click', () => {
@@ -376,7 +418,7 @@ $('rm-start').addEventListener('click', () => {
 });
 
 if (ROOM_PATTERN.test(room)) {
-  $('rm-gate-note').textContent = '';
+  $('rm-gate-note').textContent = 'Keep this controller tab in front while playing.';
   connect();
 } else {
   $('rm-start').hidden = true;

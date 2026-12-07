@@ -22,6 +22,7 @@
 
 import { CLIENT_ID_PATTERN, MAX_PLAYERS, PLAYER_SLOTS, clamp, createEmitter, peerId } from './shared.js';
 
+import {motionChannel, MotionStats, validMotion} from './motion.js';
 const LIMITS = {
   helloTimeout: 5000,     // ms a new connection has to say hello before it is dropped (it never gets a seat for free)
   maxPending: 6,          // connections that have not said hello yet
@@ -171,6 +172,7 @@ export function createRoom() {
     let windowStart = performance.now();
     let inWindow = 0;
     let strikes = 0;
+    let stream,probeTimer,probeAt;
 
     const settle = () => { if (!settled) { settled = true; pending--; } };
     const helloTimer = setTimeout(() => { if (!record) { rejected = true; settle(); closeQuietly(conn); } }, LIMITS.helloTimeout);
@@ -200,10 +202,33 @@ export function createRoom() {
           if (typeof msg.clientId !== 'string' || !CLIENT_ID_PATTERN.test(msg.clientId)) { rejected = true; closeQuietly(conn); return; }
           record = accept(conn, msg.clientId);
           if (!record) rejected = true;
+          if(record && msg.motionVersion===2){
+            const stats=record.motionStats=new MotionStats();
+            stream=motionChannel(conn);
+            stream.onmessage=({data})=>{
+              if(rejected||record.conn!==conn)return;
+              const limit=flooding();
+              if(limit==='cut'){rejected=true;closeQuietly(conn);return}
+              if(limit||typeof data!=='string'||data.length>600)return;
+              let sample;try{sample=JSON.parse(data)}catch{return}
+              const now=performance.now();
+              if(!validMotion(sample)||sample.epoch!==record.motionEpoch||!stats.receive(sample,now))return;
+              record.lastSeen=now;
+              bus.emit('message',{record,msg:{...sample,mapped:stats.offset===null?undefined:sample.t+stats.offset}});
+            };
+            record.motionEpoch=0;
+            const probe=()=>{if(record.conn===conn){probeAt=performance.now();send(record,{type:'clock',at:probeAt})}};
+            probe();probeTimer=setInterval(probe,1000);
+          }
           return;
         }
         if (record.conn !== conn) return; // a newer connection replaced this one
         record.lastSeen = performance.now();
+        if(msg.type==='clock' && Number.isFinite(probeAt) && msg.at===probeAt && [msg.received,msg.sent].every(t=>Number.isFinite(t)&&t>=0&&t<1e11)){
+          record.motionStats?.sync(probeAt,msg.received,msg.sent,record.lastSeen);probeAt=null;return;
+        }
+        if(stream && msg.type==='motion')return;
+        if(stream && msg.type==='button' && msg.button==='B' && msg.pressed===true && Number.isSafeInteger(msg.epoch) && msg.epoch>record.motionEpoch)record.motionEpoch=msg.epoch;
         if (msg.type === 'bye') {
           // The phone page is closing. Free the seat now, and close the channel so a page that
           // survives (back/forward cache) notices and reconnects instead of talking to nobody.
@@ -218,6 +243,7 @@ export function createRoom() {
       }
     });
     const gone = () => {
+      clearInterval(probeTimer);if(stream){stream.onmessage=null;closeQuietly(stream)}
       clearTimeout(helloTimer);
       settle();
       open$.delete(conn);

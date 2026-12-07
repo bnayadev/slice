@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/round.test.js tests/stats.test.js tests/motion.test.js",
+    "test": "node --test tests/round.test.js tests/stats.test.js tests/motion.test.js tests/aim.test.js",
     "test:browser": "node tests/browser.cjs"
   },
   "devDependencies": {

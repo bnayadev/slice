@@ -111,6 +111,40 @@ export class OneEuro {
     return this.x;
   }
 }
+// One Euro on a 2D point: one speed (the length of the velocity vector) sets one cutoff for both
+// axes, so a diagonal stays a diagonal. Per-axis filters let the faster axis run ahead: a steep
+// diagonal went up first and sideways later.
+export class OneEuro2D {
+  constructor(minCutoff = .85, beta = 48, dCutoff = 7) {
+    Object.assign(this, { minCutoff, beta, dCutoff });
+    this.reset();
+  }
+  reset() {
+    this.x = this.y = null;
+    this.rx = this.ry = null;
+    this.dx = this.dy = 0;
+    this.t = null;
+  }
+  filter(x, y, t) {
+    if (this.x === null) {
+      Object.assign(this, { x, y, rx: x, ry: y, t });
+      return [x, y];
+    }
+    const dt = Math.max(1e-3, Math.min(0.25, t - this.t)),
+      d = OneEuro.alpha(this.dCutoff, dt);
+    this.t = t;
+    this.dx += ((x - this.rx) / dt - this.dx) * d;
+    this.dy += ((y - this.ry) / dt - this.dy) * d;
+    this.rx = x;
+    this.ry = y;
+    const speed = Math.hypot(this.dx, this.dy),
+      cutoff = this.minCutoff + 3 * Math.min(.2, speed) + this.beta * Math.max(0, speed - .2),
+      a = OneEuro.alpha(cutoff, dt);
+    this.x += (x - this.x) * a;
+    this.y += (y - this.y) * a;
+    return [this.x, this.y];
+  }
+}
 
 // Fill the trail as a tapered ribbon: wide and bright at the tip, thinning to nothing at the tail.
 // `project(x, y)` maps world to screen pixels; `width` is the tip half-width in pixels.

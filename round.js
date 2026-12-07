@@ -1,4 +1,4 @@
-import { OneEuro } from './blade.js';
+import { OneEuro2D } from './blade.js';
 import {POWERS,BOSSES,DOUBLE_OFFSET,pineappleZone} from './powers.js';
 // World units are independent of the display. The visible playfield is ten units tall.
 export const MODES = { arcade: 'Arcade', classic: 'Classic', duel: 'Duel' };
@@ -498,13 +498,27 @@ export class Round {
 // observed jitter) so every frame falls between two packets and moves smoothly even when packets
 // arrive late or bunched. When the next packet is late, the blade coasts briefly, then holds.
 const clock = () => performance.now() / 1000;
+// Soft screen edge for the aim, in offsets from the center. 1:1 up to AIM_SOFT, then the blade
+// eases into the edge (AIM_EDGE = the 0.012 margin) while the clamped offset runs on to AIM_REACH.
+// The curve starts at slope 1 and keeps slope EASE/(2-EASE) = 1/4 at the clamp, so a reverse move
+// always moves the blade at once.
+const AIM_EDGE = 0.488,
+  AIM_SOFT = 0.4,
+  AIM_EASE = 0.4,
+  AIM_REACH = AIM_SOFT + (AIM_EDGE - AIM_SOFT) * (2 - AIM_EASE);
+function softEdge(o) {
+  const m = Math.abs(o);
+  if (m <= AIM_SOFT) return o;
+  const u = Math.min(1, (m - AIM_SOFT) / (AIM_REACH - AIM_SOFT));
+  return Math.sign(o) * (AIM_SOFT + (AIM_EDGE - AIM_SOFT) * (AIM_EASE * u + (1 - AIM_EASE) * u * (2 - u)));
+}
 export class Aim {
   constructor() {
     this.origin = null;
     this.sample = null;
     this.x = this.y = this.tx = this.ty = 0.5;
-    this.fx = new OneEuro();
-    this.fy = new OneEuro();
+    this.filter = new OneEuro2D();
+    this.ox = this.oy = 0; // integrated offset from the center, clamped just past the edges
     this.packets = [];
     this.offset = null;
     this.jitter = 0.004;
@@ -512,10 +526,10 @@ export class Aim {
     this.vx=this.vy=0;
   }
   center() {
-    this.origin = this.sample;
+    this.origin = this.ref = this.sample;
     this.x = this.y = this.tx = this.ty = 0.5;
-    this.fx.reset();
-    this.fy.reset();
+    this.ox = this.oy = 0;
+    this.filter.reset();
     this.packets.length = 0;
     this.vx=this.vy=0;
   }
@@ -528,16 +542,22 @@ export class Aim {
   }
   read(sample, now = clock()) {
     if(sample.epoch!==undefined && sample.epoch!==this.epoch){
-      this.center();this.origin={alpha:0,beta:0};this.epoch=sample.epoch;
+      this.center();this.origin=this.ref={alpha:0,beta:0};this.epoch=sample.epoch;
     }
     const previous=this.packets.at(-1);
     if(previous && Number.isFinite(sample.t)&&sample.t/1000<=previous.sensor)return;
     this.sample = sample;
     if (!this.origin) this.center();
+    // Integrate the turn since the last packet and clamp the sum itself, not just the blade: past
+    // an edge the extra turn is dropped, so the moment the hand reverses, the blade comes back.
+    // Absolute angles kept piling up past the edge; the hand had to unwind them first.
     const delta = (a, b) => ((a - b + 540) % 360) - 180;
-    const bound = (v) => Math.max(0.012, Math.min(0.988, v));
-    this.tx = bound(0.5 - delta(sample.alpha, this.origin.alpha) / 64);
-    this.ty = bound(0.5 - delta(sample.beta, this.origin.beta) / 52);
+    const from = this.ref;
+    this.ref = sample;
+    this.ox = Math.max(-AIM_REACH, Math.min(AIM_REACH, this.ox - delta(sample.alpha, from.alpha) / 64));
+    this.oy = Math.max(-AIM_REACH, Math.min(AIM_REACH, this.oy - delta(sample.beta, from.beta) / 52));
+    this.tx = 0.5 + softEdge(this.ox);
+    this.ty = 0.5 + softEdge(this.oy);
     const t = Number.isFinite(sample.t) ? sample.t / 1000 : now,
       lag = now - t;
     // The smallest lag seen is the clock offset; slow drift upward follows clock skew.
@@ -548,7 +568,8 @@ export class Aim {
       prev = this.packets.at(-1);
     if (prev && at <= prev.t) return;
     if (prev) this.interval += (Math.min(0.1, at - prev.t) - this.interval) * 0.1;
-    this.packets.push({ t: at, sensor:t, x: this.fx.filter(this.tx, t), y: this.fy.filter(this.ty, t) });
+    const [x, y] = this.filter.filter(this.tx, this.ty, t);
+    this.packets.push({ t: at, sensor:t, x, y });
     if (this.packets.length > 16) this.packets.shift();
   }
   step(dt, now = clock()) {

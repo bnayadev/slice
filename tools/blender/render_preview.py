@@ -60,7 +60,7 @@ def label(text, xy, size=0.085):
     m = bpy.data.materials.new("lbl")
     m.use_nodes = True if m.node_tree is None else True
     p = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
-    p.inputs["Base Color"].default_value = C.hexc("#3a3a40")
+    p.inputs["Base Color"].default_value = C.hexc("#cfc4b2")
     p.inputs["Roughness"].default_value = 0.6
     cu.materials.append(m)
 
@@ -104,8 +104,8 @@ def studio(quick):
     if m.node_tree is None:
         m.use_nodes = True
     p = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
-    p.inputs["Base Color"].default_value = C.hexc("#a9a59f")
-    p.inputs["Roughness"].default_value = 0.55
+    p.inputs["Base Color"].default_value = C.hexc("#3b322c")   # warm dark, like the game's wooden wall
+    p.inputs["Roughness"].default_value = 0.7
     bg.data.materials.append(m)
 
     def area(name, loc, size, energy, color, target=(0, 0.1, 0.1)):
@@ -119,16 +119,17 @@ def studio(quick):
         o.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
         sc.collection.objects.link(o)
 
-    area("key", (-3.0, -3.2, 4.2), 3.0, 650, (1.0, 0.95, 0.88))
-    area("fill", (4.0, -2.5, 1.8), 4.0, 180, (0.85, 0.9, 1.0))
-    area("rim", (0.5, 3.5, 3.5), 2.5, 500, (1.0, 1.0, 1.0))
-    area("top", (0.0, 0.0, 5.0), 4.0, 150, (1.0, 1.0, 1.0))
+    # Compact lights: wet cut faces mirror them as small highlights instead of a sheet of glare.
+    area("key", (-3.0, -3.2, 4.2), 1.0, 700, (1.0, 0.93, 0.84))
+    area("fill", (4.0, -2.5, 1.8), 1.6, 160, (0.85, 0.9, 1.0))
+    area("rim", (0.5, 3.5, 3.5), 1.5, 650, (1.0, 0.86, 0.66))       # warm lantern rim
+    area("top", (0.6, -0.9, 5.0), 0.35, 90, (1.0, 0.97, 0.92))      # small hot light: crisp glints on the wet cut faces
     wd = bpy.data.worlds.new("w")
     sc.world = wd
     if wd.node_tree is None:
         wd.use_nodes = True
     bgn = next(n for n in wd.node_tree.nodes if n.type == "BACKGROUND")
-    bgn.inputs["Color"].default_value = (0.05, 0.05, 0.055, 1)
+    bgn.inputs["Color"].default_value = (0.03, 0.025, 0.022, 1)
     sc.render.engine = "CYCLES"
     sc.cycles.device = "CPU"
     sc.cycles.samples = 24 if quick else 160
@@ -136,7 +137,7 @@ def studio(quick):
     for vt in ("Khronos PBR Neutral", "Standard"):
         try:
             sc.view_settings.view_transform = vt
-            sc.view_settings.exposure = -0.9
+            sc.view_settings.exposure = -0.55
             break
         except TypeError:
             continue

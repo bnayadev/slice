@@ -4,7 +4,10 @@ python tools/blender/check_glb.py [assets_dir]   (any Python 3; exit code 1 on f
 """
 import json, os, struct, sys
 
-MAX_KB, MIN_TRI, MAX_TRI = 400, 2000, 6000
+MAX_KB, MIN_TRI, MAX_TRI = 700, 2000, 6000
+# Textures are WebP (EXT_texture_webp, which three.js GLTFLoader supports); nothing else may be required.
+ALLOWED_REQUIRED = {"EXT_texture_webp"}
+ALLOWED_USED = {"EXT_texture_webp", "KHR_materials_clearcoat"}
 
 
 def read_glb(path):
@@ -47,13 +50,15 @@ def check(path):
         errs.append(f"size {kb:.0f} KB > {MAX_KB}")
     if not (MIN_TRI <= tris <= MAX_TRI):
         errs.append(f"tris {tris} outside {MIN_TRI}-{MAX_TRI}")
-    if js.get("extensionsRequired"):
+    if set(js.get("extensionsRequired", [])) - ALLOWED_REQUIRED:
         errs.append(f"extensionsRequired {js['extensionsRequired']}")
+    if set(js.get("extensionsUsed", [])) - ALLOWED_USED:
+        errs.append(f"extensionsUsed {js['extensionsUsed']}")
     bad = [a for a in attrs if a.startswith("_") or a.startswith("COLOR")]
     if bad:
         errs.append(f"extra attributes {bad}")
-    if any(m != "image/jpeg" for m in imgs):
-        errs.append(f"non-jpeg images {imgs}")
+    if any(m != "image/webp" for m in imgs):
+        errs.append(f"non-webp images {imgs}")
     for n in js.get("nodes", []):
         if any(k in n for k in ("translation", "rotation", "scale")):
             t = n.get("translation", [0, 0, 0])

@@ -253,6 +253,7 @@ async function loadCatalog(json) {
       )
         throw Error('Invalid fruit entry');
       const [whole, a, b] = await Promise.all([d.whole, d.halfA, d.halfB].map(source));
+      share(whole, a, b);
       const bounds = extent(whole);
       // Metric models: unit radius in fruit space, halves keep the whole's origin so they line up.
       const scale = metric ? 1 / d.radius : 2 / bounds.span;
@@ -267,6 +268,7 @@ async function loadCatalog(json) {
     })
   );
   const [katana, bomb] = await Promise.all([source(json.katana), source(json.bomb)]);
+  if (smallScreen()) await shrinkTextures([...fruits.flatMap((f) => [f.whole, f.halfA, f.halfB]), katana, bomb]);
   const k = extent(katana),
     b = extent(bomb),
     mounted = fit(katana, 2.65 / k.span, k.center);
@@ -284,6 +286,137 @@ async function loadCatalog(json) {
     bomb: fit(bomb, bombScale, metric ? ORIGIN : b.center),
     bombTip: tip ? { x: tip.x / ball, y: tip.y / ball, z: tip.z / ball } : { x: 0, y: 1.4, z: 0 },
   };
+}
+// Each GLB carries its own copy of the fruit's skin (and both halves the same cut face). Point the
+// halves at the whole fruit's skin and at one shared cut-face material, so each texture reaches the
+// GPU once: 42 textures in all instead of 90.
+const TEXTURE_SLOTS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'clearcoatMap', 'clearcoatRoughnessMap'];
+function materialsOf(obj) {
+  const out = [];
+  obj.traverse((m) => {
+    if (m.isMesh) out.push(...(Array.isArray(m.material) ? m.material : [m.material]));
+  });
+  return out;
+}
+function share(whole, ...halves) {
+  const byName = new Map(materialsOf(whole).map((m) => [m.name, m]));
+  for (const half of halves)
+    half.traverse((mesh) => {
+      if (!mesh.isMesh) return;
+      const swap = (m) => {
+        if (!m.name) return m;
+        if (!byName.has(m.name)) byName.set(m.name, m);
+        return byName.get(m.name);
+      };
+      mesh.material = Array.isArray(mesh.material) ? mesh.material.map(swap) : swap(mesh.material);
+    });
+}
+// Phones and tablets show a fruit under ~130 px across: 512 px textures look the same there and use
+// a quarter of the GPU memory. Desktops and TVs keep the full 1024 px bakes.
+const smallScreen = () =>
+  typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
+async function shrinkTextures(objects, size = 512) {
+  const seen = new Set();
+  const jobs = [];
+  for (const obj of objects)
+    for (const m of materialsOf(obj))
+      for (const slot of TEXTURE_SLOTS) {
+        const tex = m[slot],
+          img = tex?.image;
+        if (!img || seen.has(tex) || !(img.width > size) || typeof createImageBitmap !== 'function') continue;
+        seen.add(tex);
+        jobs.push(
+          createImageBitmap(img, {
+            resizeWidth: size,
+            resizeHeight: size,
+            resizeQuality: 'high',
+            colorSpaceConversion: 'none',
+            premultiplyAlpha: 'none',
+          })
+            .then((small) => {
+              img.close?.();
+              tex.image = small;
+              tex.needsUpdate = true;
+            })
+            .catch(() => {})
+        );
+      }
+  await Promise.all(jobs);
+}
+// How the models are lit, applied once to every template (spawned objects are clones sharing these
+// materials):
+// - skins get a soft Fresnel rim, warmer on the lantern side, so fruit and bombs stand off the dark wall;
+// - cut faces keep the GLB's clearcoat (the baked wet mask) and let the film follow the flesh's bumps,
+//   reflecting the lantern room for small wet highlights;
+// - the kiwi's fuzz becomes sheen; every texture gets anisotropic filtering for grazing angles.
+const RIM = { rimColor: { value: new T.Color('#ffd8a6') }, rimStrength: { value: 0.62 } };
+function rimShader(s) {
+  Object.assign(s.uniforms, RIM);
+  s.fragmentShader = s.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform vec3 rimColor;\nuniform float rimStrength;')
+    .replace(
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
+      {
+        float rim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 2.4);
+        float lantern = 0.45 + 0.55 * saturate(dot(normalize(geometryNormal.xy + vec2(1e-4)), vec2(0.8, 0.6)));
+        totalEmissiveRadiance += rimColor * (rimStrength * rim * lantern) * (0.3 + diffuseColor.rgb);
+      }`
+    );
+}
+const rimKey = () => 'slice-rim';
+function look(m, kind, envMap, anisotropy, swaps) {
+  if (swaps.has(m)) return swaps.get(m);
+  let out = m;
+  if (kind === 'fruit' && m.name === 'kiwi_skin' && !m.isMeshPhysicalMaterial) {
+    out = new T.MeshPhysicalMaterial({
+      name: m.name,
+      map: m.map,
+      normalMap: m.normalMap,
+      normalScale: m.normalScale,
+      roughnessMap: m.roughnessMap,
+      metalnessMap: m.metalnessMap,
+      roughness: m.roughness,
+      metalness: m.metalness,
+      sheen: 1,
+      sheenColor: new T.Color('#c8a272'),
+      sheenRoughness: 0.55,
+    });
+  }
+  const flesh = out.isMeshPhysicalMaterial && out.clearcoat > 0;
+  if (flesh && out.normalMap && !out.clearcoatNormalMap) {
+    out.clearcoatNormalMap = out.normalMap;
+    out.clearcoatNormalScale = out.normalScale.clone().multiplyScalar(0.55);
+  }
+  if (!flesh && kind !== 'katana') {
+    out.onBeforeCompile = rimShader;
+    out.customProgramCacheKey = rimKey;
+  }
+  if (envMap && out.isMeshStandardMaterial) {
+    out.envMap = envMap;
+    out.envMapIntensity = flesh ? 0.8 : kind === 'katana' ? 1.15 : kind === 'bomb' ? 0.85 : 0.35;
+  }
+  for (const slot of TEXTURE_SLOTS)
+    if (out[slot] && out[slot].anisotropy !== anisotropy) {
+      out[slot].anisotropy = anisotropy;
+      out[slot].needsUpdate = true;
+    }
+  out.needsUpdate = true;
+  swaps.set(m, out);
+  return out;
+}
+export function dress(models, { envMap = null, anisotropy = 1 } = {}) {
+  const swaps = new Map();
+  const apply = (obj, kind) =>
+    obj.traverse((mesh) => {
+      if (!mesh.isMesh) return;
+      const one = (m) => look(m, kind, envMap, anisotropy, swaps);
+      mesh.material = Array.isArray(mesh.material) ? mesh.material.map(one) : one(mesh.material);
+    });
+  for (const f of models.fruits) for (const obj of [f.whole, f.halfA, f.halfB]) apply(obj, 'fruit');
+  apply(models.katana, 'katana');
+  apply(models.bomb, 'bomb');
+  return [...new Set(swaps.values())];
 }
 // Burning end of the fuse (model space, metres): of the vertices well above the sphere, the one
 // furthest from the vertical axis (the fuse arcs over and ends sideways).

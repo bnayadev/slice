@@ -9,9 +9,12 @@ from mathutils import Vector, Matrix
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
-ASSETS = os.path.join(ROOT, "assets")
-TEX = 512
-JPEG_Q = 82
+ASSETS = os.environ.get("SLICE_ASSETS") or os.path.join(ROOT, "assets")
+TEX = int(os.environ.get("SLICE_TEX", "1024"))
+JPEG_Q = int(os.environ.get("SLICE_JPEG_Q", "82"))
+# WebP (EXT_texture_webp) keeps 1024 px base + ORM + normal maps under the 700 KB per-GLB budget.
+IMG_FMT = os.environ.get("SLICE_IMG", "WEBP")
+IMG_Q = int(os.environ.get("SLICE_IMG_Q", "85"))
 
 
 # ----------------------------------------------------------------------------- utils
@@ -343,9 +346,10 @@ def _pixels(im):
     return a.reshape(im.size[1], im.size[0], 4)
 
 
-def bake(obj, g, spec, name, ao=False, samples=8, size=TEX, margin=6):
+def bake(obj, g, spec, name, ao=False, samples=8, size=TEX, margin=12):
     """spec: dict base (colour), rough (float), metal (float, optional), height (float, optional),
-    bump_dist, bump_strength, ao_strength. Returns dict of final packed images base/orm/normal."""
+    wet (float, optional), bump_dist, bump_strength, ao_strength. Returns dict of final packed images
+    base/orm/normal. ORM channels: R wet mask (clearcoat weight; 1 when no mask), G roughness, B metal."""
     sc = bpy.context.scene
     select_only(obj)
     nt = g.nt
@@ -383,6 +387,7 @@ def bake(obj, g, spec, name, ao=False, samples=8, size=TEX, margin=6):
     rough = run("rough", "EMIT", spec.get("rough", 0.5))
     metal = run("metal", "EMIT", spec["metal"]) if isinstance(spec.get("metal"), S) else None
     nrm = run("normal", "NORMAL") if spec.get("height") is not None else None
+    wet = run("wet", "EMIT", spec["wet"]) if spec.get("wet") is not None else None
     if ao:
         aop = run("ao", "AO", smp=48)
         k = spec.get("ao_strength", 0.45)
@@ -391,6 +396,9 @@ def bake(obj, g, spec, name, ao=False, samples=8, size=TEX, margin=6):
     out = {}
     out["base"] = _final_img(f"{name}_base", base, "sRGB")
     orm = np.ones_like(base)
+    if wet is not None:
+        orm[..., 0] = wet[..., 0]
+        out["wet"] = True
     orm[..., 1] = rough[..., 0]
     mv = spec.get("metal", 0.0)
     orm[..., 2] = metal[..., 0] if metal is not None else (mv if isinstance(mv, (int, float)) else 0.0)
@@ -436,6 +444,10 @@ def export_material(name, maps, double_sided=False, normal_strength=1.0):
         nm.inputs["Strength"].default_value = normal_strength
         nt.links.new(tn.outputs["Color"], nm.inputs["Color"])
         nt.links.new(nm.outputs["Normal"], pr.inputs["Normal"])
+    if maps.get("wet"):
+        # Juice film: glTF clearcoat (KHR_materials_clearcoat), weight from the ORM red channel.
+        nt.links.new(sp.outputs[0], pr.inputs["Coat Weight"])
+        pr.inputs["Coat Roughness"].default_value = 0.06
     m.use_backface_culling = not double_sided
     return m
 
@@ -549,7 +561,7 @@ def export_glb(obj, path):
             obj.data.attributes.remove(a)
     select_only(obj)
     kw = dict(filepath=path, export_format="GLB", use_selection=True, export_yup=True,
-              export_apply=True, export_image_format="JPEG", export_image_quality=JPEG_Q,
+              export_apply=True, export_image_format=IMG_FMT, export_image_quality=IMG_Q,
               export_jpeg_quality=JPEG_Q, export_materials="EXPORT", export_texcoords=True,
               export_normals=True, export_tangents=False, export_attributes=False,
               export_vertex_color="NONE", export_animations=False, export_cameras=False,

@@ -12,8 +12,10 @@ from sl_core import hexc
 TAU = 2 * math.pi
 
 
-def seed_ring(g, theta, q, q0, n, reff, half_len, half_w, seed=0.0, drop=0.12, jitter=0.06, taper=0.35):
-    """Teardrop seeds on a ring at normalised radius q0 (polar coords theta, q). Returns mask."""
+def seed_ring(g, theta, q, q0, n, reff, half_len, half_w, seed=0.0, drop=0.12, jitter=0.06, taper=0.35, full=False):
+    """Teardrop seeds on a ring at normalised radius q0 (polar coords theta, q). Returns the mask, or
+    with full=True (mask, dome, pocket): dome rises to 1 at the seed centre (depth for the normal map),
+    pocket is the wet hollow just around the seed."""
     t = theta * (n / TAU) + 0.5
     cell = t.floor()
     f = t.fract() - 0.5
@@ -25,7 +27,12 @@ def seed_ring(g, theta, q, q0, n, reff, half_len, half_w, seed=0.0, drop=0.12, j
     w = (v * (taper / half_len) + 1.0) * half_w
     e = (u / w).sq() + (v / half_len).sq()
     m = g.smooth(1.0, 0.7, e)
-    return m * g.gt(r2, drop)
+    keep = g.gt(r2, drop)
+    if not full:
+        return m * keep
+    dome = (1.0 - e).max(0.0).sqrt() * keep
+    pocket = g.smooth(2.1, 1.05, e) * (1.0 - m) * keep
+    return m * keep, dome, pocket
 
 
 # ============================================================================ WATERMELON
@@ -47,12 +54,20 @@ def wm_skin(g):
     phi = g.atan2(z, x)
     n1 = g.noise(scale=5.0, detail=3)
     n2 = g.noise(scale=22.0, detail=5, rough=0.6)
-    s = (phi * 9.0 + (n1 - 0.5) * 6.0 + (n2 - 0.5) * 2.2).sin()
-    stripe = g.smooth(-0.05, 0.3, s)
+    n3 = g.noise(scale=70.0, detail=4, rough=0.6)
+    s = (phi * 9.0 + (n1 - 0.5) * 6.0 + (n2 - 0.5) * 2.4 + (n3 - 0.5) * 0.9).sin()
+    stripe = g.smooth(-0.2, 0.35, s)          # feathered edge
+    core = g.smooth(0.3, 0.85, s)             # darkest heart of each stripe
     mott = g.noise(scale=90.0, detail=6, rough=0.65)
-    light = g.ramp(mott, [(0.3, "#7cae4f"), (0.7, "#5c9338")])
-    dark = g.ramp(mott, [(0.3, "#204d1c"), (0.7, "#2f6326")])
-    col = g.mix(stripe, light, dark)
+    tone = g.noise(scale=9.0, detail=2)       # slow light/dark drift across the melon
+    veins = g.smooth(0.045, 0.0, g.voronoi(scale=150.0, feature="DISTANCE_TO_EDGE")["Distance"])
+    light = g.ramp(mott * 0.7 + tone * 0.3, [(0.25, "#8dbd5c"), (0.5, "#76aa48"), (0.75, "#5e9238")])
+    mid = g.ramp(mott, [(0.3, "#2f6828"), (0.7, "#3d7832")])
+    dark = g.ramp(mott, [(0.3, "#143c15"), (0.7, "#1f4d1d")])
+    col = g.mix(veins * (1.0 - stripe) * 0.45, light, "#4f8a34")
+    col = g.mix(stripe, col, mid)
+    col = g.mix(core * 0.85, col, dark)
+    bloom = g.smooth(0.55, 0.8, g.noise(scale=140.0, detail=3))
     zn = z / WM_A[2]
     spot = g.smooth(-0.45, -0.9, zn) * g.smooth(0.35, 0.65, g.noise(scale=12, detail=3))
     col = g.mix(spot * 0.85, col, g.ramp(mott, [(0.3, "#d9c873"), (0.7, "#c2b55a")]))
@@ -62,8 +77,8 @@ def wm_skin(g):
     col = g.mix(scar * g.lt(y, 0.0) * 0.9, col, "#5b4a2a")
     stem = g.cmp(part, 1.0)
     col = g.mix(stem, col, g.ramp(g.noise(scale=400, detail=3), [(0.3, "#6c7a35"), (0.8, "#8a8a45")]))
-    rough = 0.38 + stripe * 0.06 + mott * 0.12 + stem * 0.3
-    height = mott * 0.6 + n2 * 0.4 + stem * g.noise(scale=900, detail=2)
+    rough = 0.34 + stripe * 0.05 + mott * 0.1 + bloom * 0.16 + stem * 0.3
+    height = mott * 0.5 + n2 * 0.35 + veins * 0.25 + stem * g.noise(scale=900, detail=2)
     return dict(base=col, rough=rough, height=height, bump_dist=0.0006, ao_strength=0.4)
 
 
@@ -82,18 +97,23 @@ def wm_flesh(g, d):
     skin = g.smooth(0.003, 0.0019, d)
     col = g.mix(skin, col, "#1c4a1a")
     reff = 0.165
-    s1 = seed_ring(g, theta, q, 0.6, 20, reff, 0.0085, 0.0048, seed=1.0, jitter=0.16, drop=0.1)
-    s2 = seed_ring(g, theta + 0.15, q, 0.38, 12, reff, 0.0075, 0.0043, seed=9.0, drop=0.2, jitter=0.14)
-    s4 = seed_ring(g, theta + 0.3, q, 0.5, 16, reff, 0.0078, 0.0045, seed=4.0, drop=0.6, jitter=0.12)
+    s1, d1, p1 = seed_ring(g, theta, q, 0.6, 20, reff, 0.0085, 0.0048, seed=1.0, jitter=0.16, drop=0.1, full=True)
+    s2, d2, p2 = seed_ring(g, theta + 0.15, q, 0.38, 12, reff, 0.0075, 0.0043, seed=9.0, drop=0.2, jitter=0.14, full=True)
+    s4, d4, p4 = seed_ring(g, theta + 0.3, q, 0.5, 16, reff, 0.0078, 0.0045, seed=4.0, drop=0.6, jitter=0.12, full=True)
     s3 = seed_ring(g, theta + 0.12, q, 0.74, 26, reff, 0.0045, 0.0026, seed=21.0, drop=0.6)
     seeds = s1.max(s2).max(s4)
+    dome = d1.max(d2).max(d4)
+    pocket = p1.max(p2).max(p4)
     pale = s3
-    seedcol = g.ramp(g.noise(scale=700), [(0.3, "#0d0807"), (0.8, "#2a1810")])
+    col = g.mix(pocket * tflesh * 0.55, col, "#9e0a24")          # darker, wetter hollow round each seed
+    sparkle = g.smooth(0.08, 0.0, grain) * tflesh
+    col = g.mix(sparkle * 0.22, col, "#ff8f98")                   # juice beads catching light
+    seedcol = g.ramp(dome * 0.7 + g.noise(scale=700) * 0.3, [(0.15, "#070403"), (0.55, "#1d110b"), (0.9, "#3a2416")])
     col = g.mix(pale, col, "#efe6c8")
     col = g.mix(seeds, col, seedcol)
-    rough = g.lerp(0.5, 0.3, tflesh) - seeds * 0.15 + grain * 0.1
-    height = grain * 0.35 * tflesh + seeds * 1.0 + pale * 0.5 + gn * 0.2
-    return dict(base=col, rough=rough, height=height, bump_dist=0.0007)
+    rough = g.lerp(0.55, 0.3, tflesh) + grain * 0.12 - seeds * 0.1
+    height = (1.0 - grain) * 0.3 * tflesh + dome * 1.2 - pocket * 0.5 + pale * 0.4 + gn * 0.15
+    return dict(base=col, rough=rough, height=height, bump_dist=0.0007, wet=tflesh * (1.0 - pale * 0.6))
 
 
 # ============================================================================ CITRUS (shared)
@@ -106,10 +126,14 @@ def citrus_skin(g, R, base_stops, pore_scale, stem_tint, part_cols):
     x = g.x
     part = g.attr("part")
     mott = g.noise(scale=55.0, detail=4, rough=0.6)
+    drift = g.noise(scale=7.0, detail=2)
     pd = pores(g, pore_scale)
-    pit = g.smooth(0.28, 0.05, pd)
-    col = g.ramp(mott, base_stops)
-    col = g.mix(pit * 0.35, col, base_stops[0][1])
+    pd2 = pores(g, pore_scale * 2.3)
+    pit = g.smooth(0.3, 0.04, pd)
+    gland = g.smooth(0.35, 0.65, pd)                 # the raised skin between pores
+    col = g.ramp(mott * 0.7 + drift * 0.3, base_stops)
+    col = g.mix(pit * 0.45, col, base_stops[0][1])
+    col = g.mix(gland * 0.12, col, base_stops[-1][1])
     xn = x / R
     tint = g.smooth(0.82, 0.98, xn) * g.smooth(0.3, 0.7, g.noise(scale=180, detail=3))
     col = g.mix(tint * 0.75, col, stem_tint)
@@ -119,8 +143,8 @@ def citrus_skin(g, R, base_stops, pore_scale, stem_tint, part_cols):
     calyx = g.cmp(part, 2.0)
     col = g.mix(stem, col, part_cols[0])
     col = g.mix(calyx, col, g.ramp(g.noise(scale=500), [(0.3, part_cols[1]), (0.8, "#6f8a2c")]))
-    rough = 0.36 + pit * 0.2 + mott * 0.08 + (stem + calyx) * 0.25
-    height = pd * 0.9 + mott * 0.3 + navel * -0.6
+    rough = 0.3 + pit * 0.24 - gland * 0.06 + mott * 0.08 + (stem + calyx) * 0.25
+    height = pd.min(0.42) * 1.0 + pd2.min(0.4) * 0.25 + mott * 0.25 + navel * -0.6
     return dict(base=col, rough=rough, height=height, bump_dist=0.00035, ao_strength=0.45)
 
 
@@ -141,10 +165,13 @@ def citrus_flesh(g, d, R, nseg, zest_w, pith_w, flesh_stops, zest_col, pith_col,
     wallv = g.voronoi(vec, scale=1.0, feature="DISTANCE_TO_EDGE", dims="2D", rand=0.85)["Distance"]
     cf = g.math("ADD", cells["Color"], 0.0)
     wall = g.smooth(0.16, 0.03, wallv)
+    ves = g.smooth(0.02, 0.3, wallv)                  # rises toward each vesicle's middle
+    glint = g.smooth(0.4, 0.47, wallv) * g.gt(cf, 0.8)   # a few tiny wet specks; the clearcoat does the rest
     rn = r / R
     flesh = g.ramp(cf * 0.55 + rn * 0.45, flesh_stops)
     flesh = g.mix(wall * 0.4, flesh, memb_col)
     flesh = g.mix(g.smooth(0.3, 0.55, wallv) * 0.12, flesh, "#ffffff")
+    flesh = g.mix(glint * 0.35, flesh, "#fff4d8")
     inner = zest_w + pith_w
     col = g.mix(memb, flesh, memb_col)
     seg_outer = g.smooth(inner + 0.0009, inner + 0.0002, d)
@@ -163,12 +190,12 @@ def citrus_flesh(g, d, R, nseg, zest_w, pith_w, flesh_stops, zest_col, pith_col,
     zest = g.smooth(zest_w + 0.0002, zest_w - 0.0002, d)
     col = g.mix(zest, col, zest_col)
     juicy = (1.0 - pith) * (1.0 - core)
-    rough = 0.55 - juicy * 0.33 + wall * 0.1
-    height = (1.0 - wall) * 0.7 * juicy - memb * 0.4 + pith * 0.3 + core * 0.2
+    rough = 0.55 - juicy * 0.25 + wall * 0.12
+    height = ves * 0.8 * juicy - memb * 0.5 + pith * 0.3 + core * 0.2
     if sm is not None:
         height = height + sm * 0.8
         rough = rough - sm * 0.1
-    return dict(base=col, rough=rough, height=height, bump_dist=0.0005)
+    return dict(base=col, rough=rough, height=height, bump_dist=0.0005, wet=juicy * (1.0 - wall * 0.3))
 
 
 def calyx(bm, x0, R, nlobes=5, piece=1, stem_len=0.004, stem_r=0.0016, lobe_len=None, xdir=1.0):
@@ -279,19 +306,22 @@ def ap_skin(g):
     zn = z / AP_R
     streak = g.noise(g.combine(x * 90.0, y * 90.0, z * 9.0), scale=1.0, detail=5, rough=0.6)
     blot = g.noise(scale=30.0, detail=3)
-    col = g.ramp(streak * 0.7 + blot * 0.3, [(0.25, "#7c0a1c"), (0.5, "#a8102a"), (0.7, "#c8182f"), (0.85, "#e04a3a")])
-    yel = g.smooth(0.62, 0.9, g.noise(scale=12.0, detail=2) + zn * 0.2) * 0.35 + g.smooth(0.3, 0.5, zn) * 0.6
-    col = g.mix(yel.clamp() * g.smooth(0.3, 0.6, streak), col, "#d9a83a")
-    cav = g.smooth(0.2, 0.05, zn - 0.2) * g.smooth(0.0, 0.3, zn) * 0.0
-    len_ = g.voronoi(scale=260.0, feature="F1")["Distance"]
-    dots = g.smooth(0.1, 0.04, len_)
-    col = g.mix(dots * 0.7, col, "#f1d28a")
+    red = g.ramp(streak * 0.7 + blot * 0.3, [(0.25, "#6e0818"), (0.5, "#9c0f27"), (0.7, "#c0172e"), (0.88, "#dc3d36")])
+    ground = g.ramp(blot, [(0.3, "#c9b441"), (0.7, "#b4b24a")])
+    # blush: full on the sunny shoulder, fading softly toward the base and into the stem cavity
+    blush = g.smooth(-0.95, -0.2, zn) * g.smooth(0.62, 0.35, zn) + (g.noise(scale=6.0, detail=2) - 0.5) * 0.5
+    blush = (blush + g.smooth(0.3, 0.7, streak) * 0.25).clamp()
+    col = g.mix(blush.sqrt(), ground, red)
+    lv = g.voronoi(scale=230.0, feature="F1", rand=0.9)
+    size = g.math("ADD", lv["Color"], 0.0) * 0.05 + 0.02
+    dots = g.smooth(size, size * 0.4, lv["Distance"]) * g.smooth(-0.8, -0.3, zn)
+    col = g.mix(dots * (blush * 0.5 + 0.35), col, "#efd59a")
     stem = g.cmp(part, 1.0)
     leaf = g.cmp(part, 2.0)
     col = g.mix(stem, col, g.ramp(g.noise(scale=600, detail=3), [(0.3, "#4a2c14"), (0.8, "#6e4a24")]))
     col = g.mix(leaf, col, g.ramp(g.noise(scale=150, detail=3), [(0.3, "#3c7a22"), (0.8, "#5c9a2c")]))
-    rough = 0.28 + streak * 0.1 + dots * 0.15 + stem * 0.4 + leaf * 0.2
-    height = streak * 0.2 + dots * 0.6 + g.noise(scale=400, detail=3) * 0.2
+    rough = 0.24 + streak * 0.08 + dots * 0.2 + (1.0 - blush) * 0.06 + stem * 0.4 + leaf * 0.2
+    height = streak * 0.15 + dots * 0.5 + g.noise(scale=400, detail=3) * 0.2
     return dict(base=col, rough=rough, height=height, bump_dist=0.0003, ao_strength=0.5)
 
 
@@ -327,9 +357,9 @@ def ap_flesh(g, d):
         seeds = sm if seeds is None else seeds.max(sm)
     skin = g.smooth(0.0011, 0.0005, d)
     col = g.mix(skin, col, "#a0102a")
-    rough = 0.4 - seeds * 0.15 + cell * 0.1
-    height = cell * 0.3 + gn * 0.2 + seeds * 1.0 - core_line * 0.3
-    return dict(base=col, rough=rough, height=height, bump_dist=0.0004)
+    rough = 0.32 - seeds * 0.12 + cell * 0.12 + core_in * 0.08
+    height = (1.0 - cell) * 0.3 + gn * 0.2 + seeds * 1.0 - core_line * 0.3
+    return dict(base=col, rough=rough, height=height, bump_dist=0.0004, wet=(1.0 - skin) * 0.75)
 
 
 # ============================================================================ KIWI
@@ -353,8 +383,11 @@ def ki_skin(g):
     part = g.attr("part")
     fuzz = g.noise(g.combine(g.x * 2000.0, g.y * 600.0, g.z * 600.0), scale=1.0, detail=6, rough=0.7)
     fuzz2 = g.noise(scale=1500.0, detail=4, rough=0.7)
+    hair = g.noise(g.combine(g.x * 300.0 + g.y * 900.0, g.y * 2400.0, g.z * 2400.0), scale=1.0, detail=4, rough=0.75)
+    tufts = g.smooth(0.6, 0.75, hair)
     mott = g.noise(scale=60.0, detail=4)
-    col = g.ramp(mott * 0.5 + fuzz * 0.3 + fuzz2 * 0.2, [(0.25, "#5e4426"), (0.5, "#7c5e36"), (0.75, "#9a7a4a")])
+    col = g.ramp(mott * 0.5 + fuzz * 0.3 + fuzz2 * 0.2, [(0.25, "#5a3f22"), (0.5, "#7a5b33"), (0.75, "#9c7c4c")])
+    col = g.mix(tufts * 0.4, col, "#b8996a")
     xn = x / KI_A[0]
     ends = g.smooth(0.85, 0.99, xn.abs())
     col = g.mix(ends * 0.6, col, "#4a3418")
@@ -362,8 +395,8 @@ def ki_skin(g):
     col = g.mix(tip, col, "#2e2010")
     stem = g.cmp(part, 1.0)
     col = g.mix(stem, col, "#5a4426")
-    rough = 0.75 + fuzz * 0.15
-    height = fuzz * 0.7 + fuzz2 * 0.5 + mott * 0.3
+    rough = 0.82 + fuzz * 0.12
+    height = fuzz * 0.6 + fuzz2 * 0.45 + tufts * 0.4 + mott * 0.25
     return dict(base=col, rough=rough, height=height, bump_dist=0.00025, ao_strength=0.45)
 
 
@@ -379,15 +412,17 @@ def ki_flesh(g, d):
     col = g.mix(g.smooth(0.55, 0.75, rays2) * g.smooth(0.3, 0.45, q) * 0.4, col, "#b6e070")
     corel = g.smooth(0.26, 0.2, q + (rays2 - 0.5) * 0.06)
     col = g.mix(corel * g.smooth(0.4, 0.7, rays2) * 0.3, col, "#ffffff")
-    s1 = seed_ring(g, th, q, 0.43, 44, 0.025, 0.0014, 0.00075, seed=2.0, drop=0.15, jitter=0.07, taper=-0.3)
-    s2 = seed_ring(g, th + 0.07, q, 0.5, 40, 0.025, 0.0012, 0.00065, seed=5.0, drop=0.35, jitter=0.07, taper=-0.3)
+    s1, d1, p1 = seed_ring(g, th, q, 0.43, 44, 0.025, 0.0014, 0.00075, seed=2.0, drop=0.15, jitter=0.07, taper=-0.3, full=True)
+    s2, d2, p2 = seed_ring(g, th + 0.07, q, 0.5, 40, 0.025, 0.0012, 0.00065, seed=5.0, drop=0.35, jitter=0.07, taper=-0.3, full=True)
     seeds = s1.max(s2)
-    col = g.mix(seeds, col, "#100a06")
+    dome = d1.max(d2)
+    col = g.mix(p1.max(p2) * 0.35, col, "#5d9a1e")
+    col = g.mix(seeds, col, g.ramp(dome, [(0.2, "#070403"), (0.9, "#2a1a0e")]))
     skin = g.smooth(0.0012, 0.0006, d)
     col = g.mix(skin, col, "#6a4e2c")
-    rough = 0.3 + skin * 0.4 - seeds * 0.1 + corel * 0.05
-    height = rays2 * 0.3 + seeds * 1.0 + corel * 0.2
-    return dict(base=col, rough=rough, height=height, bump_dist=0.0004)
+    rough = 0.3 + skin * 0.4 + rays2 * 0.08 - seeds * 0.12 + corel * 0.06
+    height = rays2 * 0.35 + rays * 0.15 + dome * 1.2 + corel * 0.2
+    return dict(base=col, rough=rough, height=height, bump_dist=0.0004, wet=1.0 - skin)
 
 
 # ============================================================================ PINEAPPLE
@@ -443,10 +478,14 @@ def pi_skin(g):
     v = phi * (N13 / TAU) - zn * 6.5
     fu = u.fract() - 0.5
     fv = v.fract() - 0.5
+    cell = g.white(u.floor() * 7.31 + v.floor() * 1.97)
     e = (fu.sq() + fv.sq()).sqrt() * 2.0
+    fib = (g.atan2(fv, fu) * 18.0).sin() * (1.0 - e).clamp()
     ridge = g.smooth(0.55, 0.95, fu.abs().max(fv.abs()) * 2.0)
     mott = g.noise(scale=70.0, detail=4)
-    body = g.ramp(e + (mott - 0.5) * 0.3, [(0.0, "#f0a828"), (0.45, "#dc8a1c"), (0.75, "#b06a16"), (1.0, "#6a5a1a")])
+    body = g.ramp(e + (mott - 0.5) * 0.3 + (cell - 0.5) * 0.25, [(0.0, "#f4b232"), (0.45, "#dc8a1c"), (0.75, "#ac6614"), (1.0, "#5e4e16")])
+    body = g.mix((cell - 0.55).max(0.0) * 1.2, body, "#8c9a3a")
+    body = g.mix(fib * 0.18, body, "#7a4a12")
     body = g.mix(g.smooth(0.25, 0.85, zn) * 0.5, body, "#9a9a3a")
     body = g.mix(g.smooth(-0.3, -0.9, zn) * 0.4, body, "#c27a22")
     spike = g.smooth(0.16, 0.06, ((fu - fv) * 0.7).sq().sqrt().max(((fu + fv - 0.28)).abs() * 0.9))
@@ -459,8 +498,8 @@ def pi_skin(g):
     tipb = g.smooth(0.17, 0.26, z) * leaf
     leafc = g.mix(tipb * 0.6, leafc, "#8a7a3a")
     col = g.mix(leaf, body, leafc)
-    rough = 0.5 + ridge * 0.15 + hair * 0.1 - leaf * 0.1
-    height = (1.0 - e).clamp() * 0.8 * (1.0 - leaf) - ridge * 0.4 + spike * 0.6 + hair * 0.15
+    rough = 0.42 + ridge * 0.2 + hair * 0.1 + e * 0.08 - leaf * 0.05
+    height = ((1.0 - e).clamp().sqrt() * 0.9 + fib * 0.08) * (1.0 - leaf) - ridge * 0.5 + spike * 0.6 + hair * 0.15
     return dict(base=col, rough=rough, height=height, bump_dist=0.0012, ao_strength=0.6)
 
 
@@ -483,9 +522,9 @@ def pi_flesh(g, d):
     col = g.mix(rind, col, g.ramp(fib2, [(0.3, "#8a5a1e"), (0.8, "#b27a2a")]))
     skin = g.smooth(0.0012, 0.0005, d)
     col = g.mix(skin, col, "#5a4a1a")
-    rough = 0.32 + rind * 0.3 + core * 0.1 + fib2 * 0.08
-    height = fib * 0.5 + fib2 * 0.4 - eyes * 0.6 + rind * 0.3
-    return dict(base=col, rough=rough, height=height, bump_dist=0.0006)
+    rough = 0.3 + rind * 0.35 + core * 0.12 + fib2 * 0.08
+    height = fib * 0.55 + fib2 * 0.4 - eyes * 0.6 + rind * 0.3
+    return dict(base=col, rough=rough, height=height, bump_dist=0.0006, wet=(1.0 - rind) * (1.0 - core * 0.3))
 
 
 FRUITS = {

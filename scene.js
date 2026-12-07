@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {Lens, cracks, watermelonChunk} from './juice.js';
 import { BladePath, TRAIL_LIFE, drawRibbon } from './blade.js';
+import { dress } from './models.js';
 
 const WIDTH = 10,
   TAU = Math.PI * 2;
@@ -44,22 +45,77 @@ export function strokeMark(c, x1, y1, x2, y2, width, pulse) {
   c.restore();
 }
 const ring = (count) => Array.from({ length: count }, () => ({ life: 0 }));
+// Reflections for the models: a dark wooden room lit by the wall's paper lantern (up and to the right,
+// in front of the wall, so faces turned toward the player catch it), an overhead glow and a cool window
+// on the left. Prefiltered once into a small PMREM texture.
+function lanternRoom(renderer) {
+  const room = new T.Scene(),
+    pm = new T.PMREMGenerator(renderer);
+  room.background = new T.Color('#0c0806');
+  const panels = [
+    ['#ffad62', 7, 2.4, 3.2, [5, 3, 7]],
+    ['#ffe9cf', 2.2, 7, 1.4, [-1, 8, 4]],
+    ['#6db3d6', 1.3, 3, 5, [-8, 1, -1]],
+    ['#4a2c18', 0.9, 30, 30, [0, -9, 0]],
+  ];
+  for (const [color, power, w, h, at] of panels) {
+    const m = new T.Mesh(
+      new T.PlaneGeometry(w, h),
+      new T.MeshBasicMaterial({ color: new T.Color(color).multiplyScalar(power), side: T.DoubleSide })
+    );
+    m.position.set(...at);
+    m.lookAt(0, 0, 0);
+    room.add(m);
+  }
+  const env = pm.fromScene(room, 0.03).texture;
+  pm.dispose();
+  room.traverse((m) => {
+    m.geometry?.dispose();
+    m.material?.dispose();
+  });
+  return env;
+}
+// Shades a juice colour toward black (k < 0) or white (k > 0).
+function shade(hex, k) {
+  const n = parseInt(hex.slice(1), 16),
+    to = k < 0 ? 0 : 255,
+    a = Math.abs(k);
+  const ch = (v) => Math.round(v + (to - v) * a).toString(16).padStart(2, '0');
+  return '#' + ch(n >> 16) + ch((n >> 8) & 255) + ch(n & 255);
+}
 const droplets = new Map();
+// A drop of juice: a translucent bead with a darker edge, light refracted into its lower half and a
+// small sharp highlight up-left (where the lantern and key light sit). Drawn stretched along its
+// velocity, with normal (not additive) blending, so it reads as liquid rather than a glowing dot.
+const DROP = 64;
 function droplet(color) {
   if (droplets.has(color)) return droplets.get(color);
   const sprite = document.createElement('canvas');
-  sprite.width = sprite.height = 48;
+  sprite.width = sprite.height = DROP;
   const c = sprite.getContext('2d'),
-    glow = c.createRadialGradient(24, 24, 1, 24, 24, 24);
-  glow.addColorStop(0, color);
-  glow.addColorStop(0.36, color + 'dd');
-  glow.addColorStop(0.48, color + '59');
-  glow.addColorStop(1, color + '00');
-  c.fillStyle = glow;
-  c.fillRect(0, 0, 48, 48);
-  c.fillStyle = '#fff9';
+    h = DROP / 2,
+    r = h * 0.9;
+  const body = c.createRadialGradient(h - r * 0.2, h - r * 0.25, r * 0.1, h, h, r);
+  body.addColorStop(0, shade(color, 0.18) + 'e6');
+  body.addColorStop(0.55, color + 'e0');
+  body.addColorStop(0.86, shade(color, -0.35) + 'f0');
+  body.addColorStop(1, shade(color, -0.55) + 'f5');
+  c.fillStyle = body;
   c.beginPath();
-  c.ellipse(21, 20, 3, 2, -0.8, 0, TAU);
+  c.arc(h, h, r, 0, TAU);
+  c.fill();
+  const caustic = c.createRadialGradient(h + r * 0.25, h + r * 0.4, 0, h + r * 0.25, h + r * 0.4, r * 0.55);
+  caustic.addColorStop(0, shade(color, 0.55) + 'b0');
+  caustic.addColorStop(1, shade(color, 0.55) + '00');
+  c.fillStyle = caustic;
+  c.fill();
+  c.fillStyle = '#ffffffee';
+  c.beginPath();
+  c.ellipse(h - r * 0.36, h - r * 0.4, r * 0.24, r * 0.14, -0.7, 0, TAU);
+  c.fill();
+  c.fillStyle = '#ffffffaa';
+  c.beginPath();
+  c.arc(h + r * 0.3, h + r * 0.5, r * 0.07, 0, TAU);
   c.fill();
   droplets.set(color, sprite);
   return sprite;
@@ -122,6 +178,7 @@ export class Dojo {
       this.scene = new T.Scene();
       this.camera = new T.OrthographicCamera(-8, 8, 5, -5, 0.1, 60);
       this.camera.position.z = 16;
+      this.env = lanternRoom(r);
       this.scene.add(new T.HemisphereLight(0xcff5ff, 0x80625a, 2));
       const key = new T.DirectionalLight(0xffdcac, 3.2);
       key.position.set(4, 6, 8);
@@ -162,8 +219,22 @@ export class Dojo {
   setModels(models) {
     this.models = models;
     if (!this.renderer) return;
+    const r = this.renderer,
+      materials = dress(models, { envMap: this.env, anisotropy: Math.min(8, r.capabilities.getMaxAnisotropy()) });
     this.heroBlade.clear();
     this.heroBlade.add(models.katana.clone(true));
+    // Compile every program and upload every texture now, in the lobby, so the first fruit, cut or
+    // bomb of a round never stalls a frame.
+    const warm = new T.Group();
+    for (const f of models.fruits) warm.add(f.whole.clone(), f.halfA.clone(), f.halfB.clone());
+    warm.add(models.bomb.clone(), this.chunk);
+    try {
+      r.compile(warm, this.camera, this.scene);
+      for (const m of materials)
+        for (const slot of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'clearcoatMap', 'clearcoatNormalMap'])
+          if (m[slot]) r.initTexture(m[slot]);
+    } catch {}
+    warm.remove(this.chunk);
   }
   lobby() {
     this.clear();
@@ -192,6 +263,7 @@ export class Dojo {
     this.width = (WIDTH * this.w) / this.h;
     this.ppu = this.h / WIDTH;
     const dpr = Math.min(window.devicePixelRatio || 1, 1.6);
+    this.dpr = dpr;
     if (this.renderer) {
       this.renderer.setPixelRatio(dpr);
       this.renderer.setSize(this.w, this.h, false);
@@ -537,8 +609,8 @@ export class Dojo {
     }
     if (this.renderer) this.renderer.render(this.scene, this.camera);
     c.save();
-    c.globalCompositeOperation = 'lighter';
-    const frost = droplet(FROST);
+    const frost = droplet(FROST),
+      k = this.dpr || 1;
     for (const d of this.drops) {
       if (d.life <= 0) continue;
       d.life -= dt;
@@ -547,9 +619,16 @@ export class Dojo {
       d.vy -= 7 * dt;
       const x = this.px(d.x),
         y = this.py(d.y),
-        r = d.r * p;
+        r = d.r * p * 1.15,
+        speed = Math.hypot(d.vx, d.vy) || 1,
+        cos = d.vx / speed,
+        sin = -d.vy / speed,
+        // Fast drops stretch along their flight and thin out; slow ones are round beads.
+        long = this.frozen ? 1 : 1 + Math.min(0.85, speed * 0.075),
+        thin = 1 / Math.sqrt(long);
       c.globalAlpha = Math.min(1, Math.max(0, d.life * 3));
-      c.drawImage(this.frozen ? frost : d.sprite, x - r * 2, y - r * 2, r * 4, r * 4);
+      c.setTransform(k * cos * long, k * sin * long, -k * sin * thin, k * cos * thin, k * x, k * y);
+      c.drawImage(this.frozen ? frost : d.sprite, -r, -r, r * 2, r * 2);
     }
     c.restore();
     const now = performance.now() / 1000,

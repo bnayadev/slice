@@ -73,7 +73,10 @@ export class Lens {
       c.globalAlpha=Math.min(.78,Math.max(0,d.life)*.68);c.fillStyle=tint||d.color;c.beginPath();
       c.moveTo(x,y-r-tail);c.bezierCurveTo(x+r*.25,y-r,x+r,y-r*.5,x+r,y);
       c.bezierCurveTo(x+r,y+r*1.45,x-r,y+r*1.25,x-r*.86,y);c.quadraticCurveTo(x-r*.65,y-r*.64,x,y-r-tail);c.fill();
-      c.globalAlpha*=.68;c.fillStyle='#fff1db';c.beginPath();c.ellipse(x-r*.35,y-r*.18,r*.13,r*.29,.43,0,Math.PI*2);c.fill();
+      // Liquid on glass: a darker meniscus edge, light refracted into the bottom, a sharp glint.
+      const a=c.globalAlpha;c.globalAlpha=a*.45;c.strokeStyle='#1a0d08';c.lineWidth=Math.max(1,r*.12);c.stroke();
+      c.globalAlpha=a*.3;c.fillStyle='#fff6e6';c.beginPath();c.ellipse(x+r*.18,y+r*.62,r*.42,r*.2,0,0,Math.PI*2);c.fill();
+      c.globalAlpha=a*.9;c.fillStyle='#fffaf0';c.beginPath();c.ellipse(x-r*.35,y-r*.18,r*.13,r*.29,.43,0,Math.PI*2);c.fill();
     }
     c.restore();
   }

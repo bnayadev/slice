@@ -48,12 +48,13 @@ Pairing uses the public PeerJS signaling service and browser WebRTC data channel
 
 ## Models
 
-Every model in `assets/` is built in code by the Blender scripts in `tools/blender/`. Shapes, procedural textures (noise, gradients, bumps) baked to 512 px JPEGs, halves, GLB export and `assets/manifest.json` are all generated. Nothing is downloaded. Rebuild with Blender 5.x (one process at a time):
+Every model in `assets/` is built in code by the Blender scripts in `tools/blender/`. Shapes, procedural textures (noise, gradients, bumps) baked to 1024 px WebP maps (base colour, normal, roughness), halves, GLB export and `assets/manifest.json` are all generated. Nothing is downloaded. Rebuild with Blender 5.x (one process at a time):
 
 ```sh
 blender -b --factory-startup --python tools/blender/build_all.py
 blender -b --factory-startup --python tools/blender/render_preview.py   # assets/preview.png
-python tools/blender/check_glb.py                                       # size, triangles, JPEG-only, no extensions
+python tools/blender/check_glb.py                                       # size, triangles, WebP-only, allowed extensions
+blender -b --factory-startup --python tools/blender/wall_relief.py      # media/wall-lit.webp, wall-glow.webp
 ```
 
 Conventions (glTF, +Y up, 1 unit = 1 m):
@@ -62,7 +63,12 @@ Conventions (glTF, +Y up, 1 unit = 1 m):
 - Stem axes: apple and pineapple +Y; watermelon long axis Z; orange, lemon and kiwi X (so their cut shows the segment wheel or seed ring). Stems, leaves and crown blades are not cut: each goes whole to the half that holds its centre.
 - The katana points +Y with the cutting edge toward +X and the flats facing ±Z, with its origin at the bounding-box centre. The bomb's origin is the sphere centre, with the fuse on top.
 - `radius` in the manifest is the real radius in metres. `models.js` maps it to the 10-unit playfield (0.38 + 1.6 × r, so a kiwi stays hittable and a watermelon stays big). It scales each model so that radius becomes one unit. When the slice happens, `scene.js` aligns local +X with the normal of the slash, so the halves separate across the blade and turn their cut faces toward the camera.
-- Every GLB has 2–6k triangles and is under 400 KB, with no compression extensions.
+- Every GLB has 2–6k triangles and is under 700 KB. Textures are 1024 px WebP (`EXT_texture_webp`, the only required extension). The ORM map holds a wet mask in red (cut faces only), roughness in green and metalness in blue.
+- Cut faces export a glTF clearcoat (`KHR_materials_clearcoat`) weighted by that wet mask, so the flesh reads wet and glossy in any glTF viewer.
+
+In the game, `models.js` points each fruit's halves at the whole fruit's skin and at one shared cut-face material, so every texture reaches the GPU once (42 textures). On touch-only devices it shrinks them to 512 px, where a fruit is under ~130 px across. `dress()` then adds a soft Fresnel rim to skins (warmer on the lantern side), runs the clearcoat over the flesh's bumps, gives the kiwi sheen and reflects a small prefiltered "lantern room" in every model. `scene.js` compiles every shader and uploads every texture in the lobby, so the first cut of a round never stalls.
+
+The wall is `media/wall.webp`, relit offline by `tools/blender/wall_relief.py`. It derives a normal map from the wood grain and shades it from the lantern with a warm distance falloff (`wall-lit.webp`). It also writes the lantern's light alone (`wall-glow.webp`), which `style.css` screens over the wall with a slow, compositor-only flicker.
 
 Until the manifest loads, SLICE uses textured sphere placeholders with the same half convention. It retries every eight seconds. The title cinematic waits up to 1.6 s for the real models.
 

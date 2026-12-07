@@ -1,4 +1,5 @@
 import { OneEuro } from './blade.js';
+import {POWERS,BOSSES,DOUBLE_OFFSET,pineappleZone} from './powers.js';
 // World units are independent of the display. The visible playfield is ten units tall.
 export const MODES = { arcade: 'Arcade', classic: 'Classic', duel: 'Duel' };
 export const LIMIT = 10;
@@ -68,7 +69,7 @@ export function touches(f, from, to) {
   return false;
 }
 export class Round {
-  constructor({ mode, players, width, catalog, melon, trailer = false, event = () => {}, random = Math.random }) {
+  constructor({ mode, players, width, catalog, melon, bossIndex=0, trailer = false, event = () => {}, random = Math.random }) {
     this.mode = mode;
     this.players = players;
     this.width = width;
@@ -77,6 +78,9 @@ export class Round {
     this.trailer = trailer;
     this.bossInterval = trailer ? 15 : 30;
     this.nextBoss = this.bossInterval;
+    this.bossIndex=bossIndex;
+    this.powers=Object.fromEntries(players.map(p=>[p.id,{double:0,magnet:0,fire:0,shield:false,tip:null}]));
+    this.comboXP=0;
     this.bestCombos = Object.fromEntries(players.map(p => [p.id, 0]));
     this.event = event;
     this.random = random;
@@ -100,6 +104,21 @@ export class Round {
     this.nextStop = trailer ? STOP.trailerEvery : Infinity;
     this.crowdQueued = false;
     this.over = false;
+  }
+  pickup(f,playerId){
+    if(f.kind==='frozen')this.freeze=3;
+    if(f.kind==='golden'){this.frenzy=5;this.waveIn=.01}
+    if(POWERS[f.kind]){
+      this.powers[playerId][f.kind]=POWERS[f.kind].duration??true;
+      this.event('power',{f,playerId});
+    }
+    if(this.powers[playerId].fire>0){
+      for(const other of this.fruits)if(other!==f && other.kind==='fruit' && !other.ember && !other.marked && Math.hypot(other.x-f.x,other.y-f.y)<2.1)
+        other.ember={playerId,left:.38};
+    }
+  }
+  get space(){
+    return LIMIT-this.fruits.reduce((n,f)=>n+(f.boss==='orange'?3**(2-f.depth):1),0);
   }
   fill(playerId, amount) {
     const before = this.meters[playerId],
@@ -138,11 +157,7 @@ export class Round {
       f.sliced = true;
       const critical = this.random() < 0.1;
       this.scores[playerId] += critical ? 2 : 1;
-      if (f.kind === 'frozen') this.freeze = 3;
-      if (f.kind === 'golden') {
-        this.frenzy = 5;
-        this.waveIn = 0.01;
-      }
+      this.pickup(f,playerId);
       const cut = f.marks.at(-1);
       last = f;
       this.event('slice', { f, playerId, ux: cut.ux, uy: cut.uy, critical, count: ++count, stop: true });
@@ -150,6 +165,7 @@ export class Round {
     this.bestCombos[playerId] = Math.max(this.bestCombos[playerId], count);
     if (count >= 3) {
       const bonus = 3 + (count - 3);
+      this.comboXP+=bonus;
       this.scores[playerId] += bonus;
       this.event('combo', { f: last, count, bonus, playerId, stop: true });
     }
@@ -158,7 +174,7 @@ export class Round {
   // A tight cluster that flies as one block, with bombs tucked between the fruit.
   crowd() {
     const r = this.random,
-      room = LIMIT - this.fruits.length;
+      room = this.space;
     // The trailer leaves a slot free so a boss can still enter on schedule.
     const count = Math.min(this.trailer ? room - 1 : room, 7 + Math.floor(r() * 2));
     if (count < 5) return false;
@@ -203,7 +219,7 @@ export class Round {
       width = this.width;
     const max = Math.min(5, 2 + Math.floor(this.elapsed / 12));
     const wave = ++this.waveSerial;
-    const count = Math.min(LIMIT - this.fruits.length, this.trailer ? 4 + Math.floor(r()*2) : this.frenzy > 0 ? 5 : 1 + Math.floor(r() * max));
+    const count = Math.min(this.space, this.trailer ? 4 + Math.floor(r()*2) : this.frenzy > 0 ? 5 : 1 + Math.floor(r() * max));
     const center = (r() - 0.5) * width * 0.55;
     const speed = 10.5 + r() * 1.8;
     for (let i = 0; i < count; i++) {
@@ -218,7 +234,7 @@ export class Round {
               ? 'frozen'
               : chance < 0.15
                 ? 'golden'
-                : 'fruit';
+                : chance<.25 ? ['double','magnet','shield','fire'][Math.min(3,Math.floor((chance-.15)*40))] : 'fruit';
       const radius = Math.min(width * 0.095, def.radius);
       const x = Math.max(
         -width / 2 + radius,
@@ -243,11 +259,31 @@ export class Round {
     this.waveIn = this.frenzy > 0 ? 0.45 : Math.max(0.68, 1.65 - this.elapsed * 0.011) + r() * 0.4;
   }
   spawnBoss() {
-    const def = this.catalog.find(f => /melon/i.test(f.id)) || this.melon || this.catalog[0];
-    const boss = {id: ++this.serial, kind:'boss', def, radius:Math.min(1.65,this.width*.28),
-      x:0, y:-7, vx:0, vy:2.1, angle:0, spin:.15, hits:0, age:0};
+    const species=BOSSES[this.bossIndex];
+    const def = this.catalog.find(f => f.id.includes(species==='watermelon'?'melon':species)) || this.melon || this.catalog[0];
+    this.bossIndex=(this.bossIndex+1)%BOSSES.length;
+    const boss = {id: ++this.serial, kind:'boss', boss:species, depth:0, def, radius:Math.min(species==='pineapple'?1.15:1.65,this.width*.28),
+      x:0, y:-7, vx:0, vy:2.1, angle:0, spin:species==='pineapple'?2.4:.15, hits:0, age:0};
+    if(species==='orange')boss.family={cleared:0};
     this.fruits.push(boss);
     this.event('spawn',boss);
+  }
+  splitOrange(f,playerId,stroke){
+    this.fruits.splice(this.fruits.indexOf(f),1);
+    if(f.depth<2){
+      this.event('orangeSplit',{f,playerId});
+      for(let i=0;i<3;i++){
+        const a=i*Math.PI*2/3+f.angle;
+        const child={...f,id:++this.serial,depth:f.depth+1,age:0,radius:f.radius*.56,
+          vx:Math.cos(a)*2.8,vy:Math.sin(a)*2.8,immune:stroke.id,
+          x:f.x+Math.cos(a)*f.radius*.55,y:f.y+Math.sin(a)*f.radius*.55};
+        this.fruits.push(child);this.event('spawn',child);
+      }
+    }else{
+      this.scores[playerId]+=2;
+      if(++f.family.cleared<9)this.event('orangePop',{f,playerId});
+      else{this.scores[playerId]+=50;this.burstSlow=1.2;this.event('bossBurst',{f,playerId,ux:stroke.ux,uy:stroke.uy})}
+    }
   }
   update(seconds) {
     if (this.over) return 0;
@@ -279,24 +315,41 @@ export class Round {
       (this.burstSlow>0 ? .3 : this.freeze > 0 ? 0.52 : this.slow > 0 ? 0.62 : 1);
     this.stop = Math.max(0, this.stop - seconds);
     for (const key of ['freeze', 'frenzy', 'slow','burstSlow']) this[key] = Math.max(0, this[key] - seconds);
+    for(const power of Object.values(this.powers))for(const k of ['double','magnet','fire'])power[k]=Math.max(0,power[k]-seconds);
     this.waveIn -= dt;
-    if(this.mode==='arcade' && this.elapsed>=this.nextBoss && this.fruits.length<LIMIT){
+    const reserveOrange=this.mode==='arcade'&&BOSSES[this.bossIndex]==='orange'&&this.elapsed>=this.nextBoss-4;
+    if(this.mode==='arcade' && this.elapsed>=this.nextBoss && this.space>=(reserveOrange?9:1)){
       this.spawnBoss();
       this.nextBoss=(Math.floor(this.elapsed/this.bossInterval)+1)*this.bossInterval;
     }
     // The trailer clears the air before each scheduled crowd so the whole cluster fits.
     const hold = this.trailer && !this.crowdQueued && this.elapsed > this.nextStop - 2.6;
-    if (this.waveIn <= 0 && !hold) this.wave();
+    if (this.waveIn <= 0 && !hold && !reserveOrange) this.wave();
     let lostThisStep = false;
     for (let i = this.fruits.length - 1; i >= 0; i--) {
       const f = this.fruits[i];
       if(f.kind==='boss'){
         f.age+=dt;
+        if(f.depth>0){
+          f.x=Math.max(-this.width/2+f.radius,Math.min(this.width/2-f.radius,f.x+f.vx*dt));
+          f.y+=f.vy*dt;f.vx*=Math.exp(-dt*1.2);f.vy*=Math.exp(-dt*1.2);f.angle+=dt;
+          if(f.age>12)f.y+=dt*2;
+          if(f.y>7){this.fruits.splice(i,1);this.event('remove',f)}continue;
+        }
         f.x=Math.sin(f.age*.63)*Math.min(this.width*.1,1.2);
         f.y=Math.min(.55,-7+f.age*2.1)+.19*Math.sin(f.age*1.5)+Math.max(0,f.age-11)*1.85;
         f.angle+=f.spin*dt;
         if(f.y>7){this.fruits.splice(i,1);this.event('remove',f)}
         continue;
+      }
+      if(f.ember && (f.ember.left-=dt)<=0){
+        const {playerId}=f.ember;this.fruits.splice(i,1);this.scores[playerId]++;
+        this.fill(playerId,STOP.fill);this.event('firePop',{f,playerId});continue;
+      }
+      if(f.kind!=='bomb')for(const power of Object.values(this.powers)){
+        if(power.magnet<=0||!power.tip)continue;
+        const dx=power.tip.x-f.x,dy=power.tip.y-f.y,d=Math.hypot(dx,dy);
+        if(d<3.2){const amount=dt*2.9*(1-d/3.2);f.x+=dx*amount;f.y+=dy*amount}
       }
       f.x += f.vx * dt;
       f.y += f.vy * dt;
@@ -350,18 +403,25 @@ export class Round {
     }
     Object.assign(stroke, { last: time, ux, uy });
     const hits = [];
+    const twin=this.powers[playerId].double>0;
+    const a2=twin?{x:from.x,y:from.y+DOUBLE_OFFSET}:null,b2=twin?{x:to.x,y:to.y+DOUBLE_OFFSET}:null;
     for (const f of this.fruits) {
       const t = Math.max(
         0,
         Math.min(1, ((f.x - from.x) * dx + (f.y - from.y) * dy) / (length * length))
       );
-      if (touches(f, from, to)) hits.push({ f, t });
+      if(f.boss==='pineapple'){
+        const zone=pineappleZone(f,from,to)||(twin&&pineappleZone(f,a2,b2));
+        if(zone)hits.push({f,t,zone});
+      }else if (touches(f, from, to)||(twin&&touches(f,a2,b2))) hits.push({ f, t });
     }
     hits.sort((a, b) => a.t - b.t);
-    for (const { f } of hits) {
+    for (const { f,zone } of hits) {
       if(f.kind==='boss'){
-        if(stroke.bossId===f.id)continue;
+        if(stroke.bossId===f.id||f.immune===stroke.id)continue;
         stroke.bossId=f.id;
+        if(zone==='crown'){this.event('blocked',{f,playerId});continue}
+        if(f.boss==='orange'){this.splitOrange(f,playerId,stroke);continue}
         this.stop=.04;
         if(++f.hits===5){
           this.fruits.splice(this.fruits.indexOf(f),1);
@@ -391,6 +451,9 @@ export class Round {
       this.fruits.splice(index, 1);
       f.sliced = true;
       if (f.kind === 'bomb') {
+        if(this.powers[playerId].shield){
+          this.powers[playerId].shield=false;this.event('shieldPop',{f,playerId});continue;
+        }
         this.scores[playerId] = Math.max(0, this.scores[playerId] - 10);
         this.meters[playerId] = 0;
         this.event('bomb', { f, playerId });
@@ -408,17 +471,14 @@ export class Round {
       const critical = this.random() < 0.1;
       this.scores[playerId] += critical ? 2 : 1;
       this.stop = 0.04;
-      if (f.kind === 'frozen') this.freeze = 3;
-      if (f.kind === 'golden') {
-        this.frenzy = 5;
-        this.waveIn = 0.01;
-      }
+      this.pickup(f,playerId);
       ++stroke.count;
       this.fill(playerId, STOP.fill);
       this.bestCombos[playerId]=Math.max(this.bestCombos[playerId],stroke.count);
       this.event('slice', { f, playerId, ux, uy, critical, count:stroke.count });
       if (stroke.count >= 3) {
         const bonus = stroke.count === 3 ? 3 : 1;
+        this.comboXP+=bonus;
         this.scores[playerId] += bonus;
         this.slow = Math.max(this.slow, 0.32);
         this.fill(playerId, STOP.combo);

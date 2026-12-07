@@ -123,7 +123,7 @@ test('highlight keeps the strongest moment and its actual pre/post positions aft
   assert.equal(clip.frames[0].actors.get(1).x,clip.frames[0].time);
 });
 test('trailer keeps playing past a minute, sweeps combos and bursts a boss every fifteen seconds',()=>{
-  const events=[];const r=new Round({mode:'arcade',players:[{id:'local'}],width:16,catalog:[def],trailer:true,random:()=>.5,event:(k,d)=>{if(k==='spawn'&&d.kind==='boss')events.push(r.elapsed)}});
+  const events=[];const r=new Round({mode:'arcade',players:[{id:'local'}],width:16,catalog:[def],trailer:true,random:()=>.5,event:(k,d)=>{if(k==='spawn'&&d.kind==='boss'&&!d.depth)events.push(r.elapsed)}});
   const blade=new TrailerBlade();
   for(let i=0;i<70*60;i++){r.update(1/60);blade.update(r,1/60);assert.ok(r.fruits.length<=10)}
   assert.equal(r.over,false);assert.equal(events.length,4);
@@ -131,6 +131,62 @@ test('trailer keeps playing past a minute, sweeps combos and bursts a boss every
   assert.ok(r.scores.local>=4*50);assert.ok(r.bestCombos.local>=4);
 });
 
+import { threshold,levelAt,validateProfile,earn,loadProfile,saveProfile } from '../looks.js';
+import { DOUBLE_OFFSET } from '../powers.js';
+test('saved looks recover from broken storage, respect unlock levels and cap at 30',()=>{
+  const storage=new Map();Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+    getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}});
+  try {
+    storage.set('slice.progress.1','{');const p=loadProfile();
+    assert.deepEqual(p,{xp:0,trail:'steel',theme:'night',boss:0});
+    assert.deepEqual(validateProfile({xp:Infinity,boss:21,theme:'snow',trail:'aurora'}),p);
+    const a=earn(p,threshold(6)-8,3);assert.equal(levelAt(p.xp),6);
+    assert.deepEqual(a.unlocks.map(i=>i.id),['flame','ice','cherry']);
+    p.theme='cherry';p.trail='aurora';saveProfile(p);
+    assert.equal(loadProfile().theme,'cherry');assert.equal(loadProfile().trail,'steel');
+    assert.equal(earn(p,99999,0).unlocks.at(-1).id,'aurora');assert.equal(p.xp,threshold(30));
+    assert.deepEqual(earn(p,10,0).unlocks,[]);
+  }finally{delete globalThis.localStorage}
+});
+test('Double Blade cuts the parallel path for its owner for eight seconds',()=>{
+  const {r}=setup();place(r,0,'double');cut(r);
+  place(r,0);r.fruits[0].y=DOUBLE_OFFSET;cut(r,-3,3,'p2');assert.equal(r.fruits.length,1);
+  cut(r);assert.equal(r.fruits.length,0);assert.equal(r.powers.p1.double,8);
+  r.update(8);place(r,0);r.fruits[0].y=DOUBLE_OFFSET;cut(r);assert.equal(r.fruits.length,1);
+});
+test('Magnet pulls nearby fruit for five seconds and leaves bombs alone',()=>{
+  const {r}=setup();place(r,0,'magnet');cut(r);const p=r.powers.p1;
+  assert.equal(p.magnet,5);p.tip={x:2,y:0};place(r,0);place(r,0,'bomb');
+  r.stop=0;r.update(.05);assert.ok(r.fruits[0].x>0);assert.equal(r.fruits[1].x,0);r.update(5);assert.equal(p.magnet,0);
+});
+test('Bomb Shield absorbs exactly one Classic bomb for the player who earned it',()=>{
+  const {r,events}=setup('classic');place(r,0,'shield');cut(r);place(r,0,'bomb');cut(r);
+  assert.equal(r.over,false);assert.equal(r.scores.p1,1);assert.equal(r.powers.p1.shield,false);
+  assert.equal(events.filter(([k])=>k==='shieldPop').length,1);place(r,0,'bomb');cut(r);assert.ok(r.over);
+});
+test('Fire Slash ignites close fruit, then bursts it once with owner credit',()=>{
+  const {r,events}=setup();place(r,-4,'fire');cut(r,-5,-3);place(r,0);place(r,1.4);place(r,5);
+  cut(r,-1,.5);assert.ok(r.fruits[0].ember);assert.ok(!r.fruits[1].ember);
+  for(let i=0;i<35;i++)r.update(.02);
+  assert.equal(events.filter(([k])=>k==='firePop').length,1);assert.equal(r.scores.p1,3);assert.equal(r.scores.p2,0);
+});
+test('Pineapple King blocks the crown and takes five separate body hits',()=>{
+  const {r,events}=setup();r.bossIndex=1;r.spawnBoss();const f=r.fruits[0];f.y=0;
+  r.segment('p1',{x:-3,y:f.radius*1.55},{x:3,y:f.radius*1.55},1,.03);
+  assert.ok(events.some(([k])=>k==='blocked'));assert.equal(f.hits,0);
+  for(let i=0;i<5;i++){r.lift('p1');cut(r)}
+  assert.equal(r.scores.p1,50);assert.equal(r.bossIndex,2);
+});
+test('Golden Orange splits 1 to 3 to 9 within the fruit budget and awards one finale',()=>{
+  const {r,events}=setup();r.bossIndex=2;r.spawnBoss();const root=r.fruits[0];root.y=0;
+  r.frenzy=5;r.wave();assert.equal(r.fruits.length,2);
+  const hit=f=>{r.lift('p1');r.segment('p1',{x:f.x-.05,y:f.y},{x:f.x+.05,y:f.y},1,.004)};
+  hit(root);const children=r.fruits.filter(f=>f.depth===1);assert.equal(children.length,3);
+  children.forEach((f,i)=>{f.x=i*6;f.y=2;hit(f)});
+  const leaves=r.fruits.filter(f=>f.depth===2);assert.equal(leaves.length,9);assert.equal(r.space,0);
+  for(const f of leaves)if(r.fruits.includes(f))hit(f);
+  assert.equal(r.scores.p1,68);assert.equal(events.filter(([k])=>k==='bossBurst').length,1);assert.equal(r.bossIndex,0);
+});
 import { STOP } from '../round.js';
 const kinds = (events, k) => events.filter(([e]) => e === k);
 test('time stop meter fills from slices and combos, fills in about fifteen fruit, and a bomb empties it', () => {

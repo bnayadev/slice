@@ -630,6 +630,28 @@ dialog {
   width: min(430px, 92vw);
   box-shadow: 0 30px 100px #000a;
 }
+#stage[data-theme]:not([data-theme=night])::before { display:none }
+#looks { color:var(--text); border:1px solid var(--line); border-radius:5px; padding:6px 12px }
+dialog:has(.wardrobe) { width:min(670px,94vw) }
+dialog { max-height:90dvh; overflow-y:auto }
+.wardrobe h3 { font-size:16px; margin:16px 0 8px }
+.look-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr)); gap:7px }
+.look-grid button { text-align:left; border:1px solid #455461; background:#17232c; border-radius:6px; overflow:hidden; padding:0 0 7px }
+.look-grid button:disabled { opacity:.56 }
+.look-grid button[aria-pressed=true] { border-color:#70eddb }
+.look-grid strong,.look-grid small { display:block; margin:4px 8px 0 }
+.look-grid small { color:#acc6ca }
+.look-preview { background:#10171d center/cover; height:44px; display:grid; place-items:center; color:#bdd1d3 }
+.look-preview canvas { width:100%;height:100% }
+.xp-panel { display:grid;grid-template-columns:1fr auto;gap:8px;background:#202c32;border-radius:6px;padding:12px;margin:14px 0;color:#9effdc }
+.xp-panel progress { grid-column:1/-1;width:100%;height:9px;accent-color:#69edbb }
+.unlock-pop { background:#16252b; border:1px solid #82e5bb;border-radius:9px;padding:16px;margin:12px 0;text-align:center;animation:unlock-in .42s cubic-bezier(.22,1.55,.45,1) both }
+.unlock-pop { position:absolute;inset:0;z-index:2;margin:0;overflow:auto;align-content:center;box-shadow:inset 0 0 70px #0a161d }
+.unlock-pop .primary { margin:14px auto 0;justify-content:center }
+.unlock-pop h3 { color:#9fffd3;font-size:clamp(23px,5vw,34px);margin:0 0 10px;letter-spacing:-.04em }
+.unlock-pop .look-preview { height:68px;border-radius:4px;margin:8px 0 4px }
+@keyframes unlock-in { from { opacity:0;transform:scale(.72) translateY(12px) } to { opacity:1;transform:none } }
+@media(prefers-reduced-motion:reduce){.unlock-pop{animation:none}}
 dialog::backdrop {
   background: #05080dcc;
   backdrop-filter: blur(6px);

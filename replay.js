@@ -3,19 +3,25 @@ import {juice,pieceRotation,markLine,strokeMark} from './scene.js';
 import {cracks} from './juice.js';
 import {framePair} from './cinema.js';
 import {drawRibbon,TRAIL_LIFE} from './blade.js';
+import {DOUBLE_OFFSET} from './powers.js';
+import {accents} from './looks.js';
 
 export function snapshot(dojo){
   const actors=new Map(),drops=new Map(),trails=[];
   for(const {f,template} of dojo.objects.values()){
-    actors.set(f.id,{template,x:f.x,y:f.y,z:0,angle:f.angle,r:f.radius,color:juice(f),kind:f.kind,hits:f.hits,marks:f.marked?f.marks.slice():null});
+    actors.set(f.id,{template,x:f.x,y:f.y,z:0,angle:f.angle,r:f.radius,color:juice(f),kind:f.kind,boss:f.boss,hits:f.boss==='watermelon'?f.hits:0,marks:f.marked?f.marks.slice():null});
   }
   for(const s of dojo.halves)if(s.life>0)actors.set(s.key,{template:s.template,x:s.x,y:s.y,z:s.z,angle:s.angle,r:s.r,color:s.color,kind:'piece',
     base:s.base,roll:s.roll,rollSpin:s.rollSpin,sign:s.sign,age:s.age||0});
   for(const d of dojo.drops)if(d.life>0)drops.set(d.key,{x:d.x,y:d.y,r:d.r,life:d.life,sprite:d.sprite});
   const now=performance.now()/1000;
-  for(const b of dojo.trails.values()){
+  for(const [id,b] of dojo.trails){
     const points=b.path.drawn.filter(p=>now-p.t<TRAIL_LIFE+.05);
-    if(points.length>1)trails.push({color:b.color,points:points.map(p=>({x:p.x,y:p.y,t:p.t,start:p.start}))});
+    if(points.length>1){
+      const style=dojo.trailLook;
+      const color=style?.id!=='steel'&&style&&Object.keys(dojo.powers||{}).length===1?style.color:b.color;
+      trails.push({color,style:style?.id,double:dojo.powers?.[id]?.double>0,points:points.map(p=>({x:p.x,y:p.y,t:p.t,start:p.start}))});
+    }
   }
   return {actors,drops,trails,now,stopped:dojo.frozen};
 }
@@ -57,7 +63,9 @@ export class ReplayView {
       const piece=v.kind==='piece';
       if(entry.obj){
         entry.obj.position.set(x,y,z);entry.obj.scale.setScalar(v.r);
-        if(piece)pieceRotation(entry.obj,{...v,angle,age:mix(v.age||0,next.age||0,t)});else{entry.obj.rotation.order='XYZ';entry.obj.rotation.set(.22,angle*.8,angle)}
+        if(piece)pieceRotation(entry.obj,{...v,angle,age:mix(v.age||0,next.age||0,t)});
+        else if(v.boss==='pineapple')entry.obj.rotation.set(0,angle,Math.sin(angle)*.18,'ZYX');
+        else entry.obj.rotation.set(.22,angle*.8,angle,'XYZ');
       }
       if(!entry.obj||v.hits){
         const [sx,sy]=this.project(x,y,z),r=v.r*d.ppu*this.zoom;
@@ -79,7 +87,15 @@ export class ReplayView {
       }
     }
     c.globalCompositeOperation='source-over';
-    for(const s of a.trails)drawRibbon(c,s.points,a.now,(x,y)=>this.project(x,y,.3),Math.max(2,d.ppu*this.zoom*.05),s.color);
+    for(const s of a.trails){
+      const width=Math.max(2,d.ppu*this.zoom*.05);
+      const paint=offset=>{
+        const project=(x,y)=>this.project(x,y+offset,.3);
+        drawRibbon(c,s.points,a.now,project,width,s.color);
+        if(s.style)accents(c,s.style,s.points,project,width,a.now);
+      };
+      paint(0);if(s.double)paint(DOUBLE_OFFSET);
+    }
     c.restore();return this.elapsed>=this.length;
   }
   close(){

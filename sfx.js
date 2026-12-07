@@ -1,4 +1,4 @@
-// Console sound effects, synthesized with the Web Audio API. No audio files are downloaded.
+// Console effects use Web Audio. The round call can use a local voice recording.
 //
 //   const sfx = createSfx();
 //   sfx.unlock();          // call from any click / key press; browsers keep audio muted until then
@@ -7,7 +7,7 @@
 // Every sound is short (under about 1.4 s) and routed through one compressor so stacked
 // sounds (a strike plus a cheer) stay punchy instead of clipping.
 
-export const SFX_NAMES = ['click', 'whoosh', 'swing', 'slice', 'combo', 'bomb', 'end', 'hit', 'strike', 'cheer', 'countdown', 'win', 'fail', 'stopIn', 'tick', 'mark', 'resume', 'ready'];
+export const SFX_NAMES = ['click', 'whoosh', 'swing', 'slice', 'combo', 'bomb', 'end', 'hit', 'strike', 'cheer', 'countdown', 'hajime', 'win', 'fail', 'stopIn', 'tick', 'mark', 'resume', 'ready'];
 
 export function createSfx({ context } = {}) {
   let ctx = context || null;
@@ -15,6 +15,13 @@ export function createSfx({ context } = {}) {
   let noiseBuffer = null;
   let volume = 0.8;
   let muted = false;
+  let hajimeClip;
+  function loadVoice(c){
+    return hajimeClip??=fetch(new URL('./assets/audio/hajime.mp3',import.meta.url)).then(r=>{
+      if(!r.ok)throw Error('No recording');
+      return r.arrayBuffer();
+    }).then(bytes=>c.decodeAudioData(bytes)).catch(()=>null);
+  }
 
   function ensure() {
     if (!ctx) {
@@ -77,6 +84,26 @@ export function createSfx({ context } = {}) {
   }
 
   const sounds = {
+    hajime(c,t){
+      for(const [ratio,gain] of [[1,.55],[1.48,.22],[2.31,.14],[3.79,.08],[5.16,.04]])
+        tone(c,t,{type:'sine',from:126*ratio,to:117*ratio,dur:1.35,gain,attack:.012});
+      const speak=()=>{
+        if(muted||!window.speechSynthesis||!window.SpeechSynthesisUtterance)return;
+        const call=new SpeechSynthesisUtterance('はじめ！');call.lang='ja-JP';
+        const voice=speechSynthesis.getVoices().find(v=>/^ja\b/i.test(v.lang));if(voice)call.voice=voice;
+        call.rate=1.12;speechSynthesis.speak(call);
+      };
+      let announced=false;
+      const fallback=()=>{if(!announced){announced=true;speak()}};
+      const timer=setTimeout(fallback,450);
+      loadVoice(c).then(buffer=>{
+        clearTimeout(timer);
+        if(muted || announced)return;
+        if(!buffer){fallback();return}
+        announced=true;
+        const source=c.createBufferSource();source.buffer=buffer;source.connect(master);source.start();
+      });
+    },
     slice(c,t) {
       const pitch=.78+Math.random()*.56;
       noise(c,t,{from:1150*pitch,to:6900*pitch,q:1.5,dur:.11,attack:.014,gain:.68,offset:Math.random()*.6});
@@ -210,6 +237,7 @@ export function createSfx({ context } = {}) {
     // Call from a user gesture. Returns true once audio is actually running.
     unlock() {
       const c = ensure();
+      if(c){loadVoice(c);window.speechSynthesis?.getVoices()}
       if (c?.state === 'suspended') c.resume().catch(() => {});
       return c?.state === 'running';
     },

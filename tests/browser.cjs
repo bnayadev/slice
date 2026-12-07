@@ -71,6 +71,10 @@ async function main() {
       ctx = await browser.newContext({ viewport: { width: 1365, height: 850 } });
     const host = await ctx.newPage();
     host.on('pageerror', (e) => errors.push(String(e)));
+    await host.route('**/assets/audio/hajime.mp3',route=>route.fulfill({status:404,body:''}));
+    await host.addInitScript(()=>{
+      if(window.speechSynthesis)Object.defineProperty(speechSynthesis,'speak',{value:u=>{window.spokenLanguage=u.lang}});
+    });
     await host.goto(base);
     await host.waitForSelector('.cinematic #skip-film',{timeout:10000});
     await host.waitForFunction(()=>!document.documentElement.classList.contains('opening'));
@@ -102,6 +106,9 @@ async function main() {
       };
     });
     await host.screenshot({ path: path.join(os.tmpdir(), 'slice-lobby.png') });
+    await host.locator('#looks').click();
+    assert.ok(await host.getByRole('button',{name:/Secret trail/}).isDisabled());
+    await host.getByRole('button',{name:'Done',exact:true}).click();
     await host.locator('#help').click();
     assert.equal(await host.locator('dialog h2').innerText(), 'How to play');
     await host.getByText('Got it', { exact: true }).click();
@@ -111,6 +118,8 @@ async function main() {
     await host.getByText('Back to lobby', { exact: true }).click();
     await host.locator('[data-mode=arcade]').click();
     await host.locator('#local-play').click();
+    await host.waitForFunction(()=>document.querySelector('#callout').textContent==='HAJIME!');
+    await host.waitForFunction(()=>window.spokenLanguage==='ja-JP');
     await host.waitForFunction(() => window.testRound?.fruits.length > 0);
     // Target a naturally launched fruit near its apex using an actual mouse drag. On a slow software
     // renderer the fruit can drift between reading its position and the drag, so retry a few launches.
@@ -162,12 +171,20 @@ async function main() {
       () => document.querySelector('#dialog-title').textContent === 'Round complete'
     );
     assert.ok(await host.evaluate(() => Number(localStorage.getItem('slice.best.arcade')) > 0));
+    await host.waitForSelector('.unlock-pop');assert.match(await host.locator('.unlock-pop').innerText(),/Flame/);
+    await host.locator('.unlock-pop button').click();
+    assert.ok(await host.locator('.xp-panel progress').isVisible());
     await host.evaluate(()=>Object.defineProperty(navigator,'canShare',{value:()=>false,configurable:true}));
     const [download]=await Promise.all([host.waitForEvent('download'),host.getByRole('button',{name:'Share',exact:true}).click()]);
     const png=fs.readFileSync(await download.path());assert.equal(png.readUInt32BE(16),1080);assert.equal(png.readUInt32BE(20),1920);
     fs.writeFileSync(path.join(os.tmpdir(),'slice-verified-card.png'),png);
     console.log('PASS five mouse strokes, boss award, best-moment replay, 1080×1920 PNG download');
     await host.getByRole('button', { name: 'Return to lobby' }).click();
+    await host.locator('#looks').click();
+    await host.getByRole('button',{name:/Flame Equip/}).click();
+    assert.equal(await host.evaluate(()=>JSON.parse(localStorage.getItem('slice.progress.1')).trail),'flame');
+    await host.getByRole('button',{name:'Done',exact:true}).click();
+    console.log('PASS HAJIME, round XP, Flame unlock and saved equipment');
     const url = await host.locator('#pair-link').getAttribute('href');
     const controllers = [];
     async function addPhone() {
@@ -215,8 +232,8 @@ async function main() {
         { alpha, beta }
       );
     }
-    async function target() {
-      await host.evaluate(() => {
+    async function target(kind='fruit') {
+      await host.evaluate(kind => {
         window.holdTarget = true;
         testRound.fruits.forEach((f) => testRound.event('remove', f));
         testRound.fruits = [];
@@ -224,8 +241,8 @@ async function main() {
         testRound.waveIn = 999;
         const extra = testRound.fruits.splice(1);
         extra.forEach((f) => testRound.event('remove', f));
-        testRound.fruits[0].kind = 'fruit';
-      });
+        testRound.fruits[0].kind = kind;
+      },kind);
     }
     await aim(p1, 180);
     await aim(p2, 180);
@@ -243,11 +260,20 @@ async function main() {
     await host.waitForTimeout(240);
     assert.equal(await host.evaluate(() => testRound.scores.p2), 0);
     await p1.waitForFunction(() => buzzes.includes(35));
+    await host.evaluate(()=>{
+      const r=testRound,def=r.catalog[0];r.lift('p1');
+      const add=(x,kind)=>{const f={id:++r.serial,kind,boss:kind==='boss'?'watermelon':null,def,x,y:2,radius:.3,vx:0,vy:0,spin:0,angle:0,hits:0};r.fruits.push(f);r.event('spawn',f);return f};
+      for(const x of [-1,0,1])add(x,'fruit');
+      const slash=()=>r.segment('p1',{x:-2,y:2},{x:2,y:2},performance.now()/1000,.02);
+      slash();const f=add(0,'boss');f.boss='watermelon';r.lift('p1');slash();
+      r.fruits.splice(r.fruits.indexOf(f),1);r.event('remove',f);
+    });
+    await p1.waitForFunction(()=>buzzes.filter(n=>n===35).length>=4&&buzzes.includes(85)&&buzzes.includes(52));
     await target();
     await aim(p2, 205);
     await host.waitForFunction(() => testRound.scores.p2 > 0);
-    await target();
-    await host.evaluate(() => (testRound.fruits[0].kind = 'bomb'));
+    await host.waitForTimeout(350);
+    await target('bomb');
     await aim(p1, 205);
     await p1.waitForFunction(() => buzzes.includes(320));
     console.log(
@@ -335,8 +361,8 @@ async function main() {
     }
     await host.waitForFunction(() => testRound.scores.local > 0);
     console.log('PASS native browser touch swipe on a phone-sized playfield');
-    await target();
-    await host.evaluate(() => (testRound.fruits[0].kind = 'bomb'));
+    await target('bomb');
+    await host.waitForTimeout(80);
     for (const [type, x] of [
       ['touchStart', 65],
       ['touchMove', 310],
@@ -362,7 +388,9 @@ async function main() {
     console.log('PASS mobile layout and browser error checks');
     realModels=true;
     const film=await ctx.newPage();film.on('pageerror',e=>errors.push(String(e)));
+    await film.addInitScript(()=>localStorage.setItem('slice.progress.1',JSON.stringify({xp:9999,theme:'neon',trail:'aurora'})));
     await film.goto(base+'/?trailer=1');await film.waitForSelector('.trailer #scores');
+    assert.equal(await film.locator('#stage').getAttribute('data-theme'),'neon');
     assert.equal(await film.locator('.hud-right').isVisible(),false);
     assert.equal(await film.locator('#callout').isVisible(),false);
     await film.evaluate(async()=>{
@@ -381,6 +409,38 @@ async function main() {
     await film.waitForTimeout(2050);
     const sample=await film.evaluate(()=>({frames:framesDuringBurst.length,fps:Math.round((framesDuringBurst.length-1)*1000/(framesDuringBurst.at(-1)-framesDuringBurst[0])),catalog:filmCatalog}));
     console.log('PASS automatic trailer boss burst with live catalog; two-second render sample:',sample);
+    await film.close();
+    await host.reload();await host.waitForFunction(()=>!document.documentElement.classList.contains('opening'));
+    await host.locator('#looks').click();
+    for(const [name,id] of [['Cherry Blossom Garden','cherry'],['Snowy Temple','snow'],['Neon City','neon']]){
+      await host.getByRole('button',{name:new RegExp(name)}).click();
+      assert.equal(await host.locator('#stage').getAttribute('data-theme'),id);
+      assert.ok(await host.evaluate(async id=>{const image=new Image();image.src='./media/'+id+'.webp';await image.decode();return image.naturalWidth>0},id));
+    }
+    await host.getByRole('button',{name:'Done',exact:true}).click();
+    await host.evaluate(async()=>{
+      const {Round}=await import('./round.js'),update=Round.prototype.update;
+      Round.prototype.update=function(dt){window.testRound=this;return update.call(this,dt)};
+    });
+    await host.locator('#local-play').click();
+    await host.waitForFunction(()=>window.testRound?.catalog.some(f=>f.id==='pineapple'));
+    await host.evaluate(()=>{
+      const r=testRound;
+      for(const f of r.fruits)r.event('remove',f);r.fruits=[];r.waveIn=999;
+      r.bossIndex=1;r.spawnBoss();let f=r.fruits[0];f.y=0;
+      const hit=(x,y)=>{r.lift('local');r.segment('local',{x:x-1,y},{x:x+1,y},performance.now()/1000,.02)};
+      hit(0,1.75*f.radius);if(f.hits!==0)throw Error('Crown failed to block');
+      for(let i=0;i<5;i++)hit(0,0);
+      r.spawnBoss();f=r.fruits[0];f.y=0;hit(0,0);
+      if(r.fruits.filter(f=>f.depth===1).length!==3)throw Error('Missing gold split');
+      for(const kind of ['double','magnet','shield','fire']){
+        const fruit={...f,id:++r.serial,kind,boss:null,x:3,y:0,radius:.25};
+        r.fruits.push(fruit);r.event('spawn',fruit);hit(3,0);
+      }
+    });
+    await host.waitForFunction(()=>['Double Blade','Magnet','Bomb Shield','Fire Slash'].every(n=>document.querySelector('#effect-status').textContent.includes(n)));
+    await host.waitForTimeout(120);
+    console.log('PASS theme selection and images, real pineapple crown and body, golden split and all four power HUDs');
     assert.deepEqual(errors,[]);
   } finally {
     await browser.close();

@@ -2,10 +2,12 @@ import * as T from 'three';
 import {Lens, cracks, watermelonChunk} from './juice.js';
 import { BladePath, TRAIL_LIFE, drawRibbon } from './blade.js';
 import { dress } from './models.js';
+import {look,accents} from './looks.js';
+import {POWERS,DOUBLE_OFFSET} from './powers.js';
 
 const WIDTH = 10,
   TAU = Math.PI * 2;
-const glowColor = { golden: '#ffcf4a', frozen: '#83deff' };
+const glowColor = { golden: '#ffcf4a', frozen: '#83deff',...Object.fromEntries(Object.entries(POWERS).map(([k,v])=>[k,v.color])) };
 // Colour of all juice while time is stopped, matching the grey-blue world.
 const FROST = '#9fb8d6';
 export const juice = (f) => glowColor[f.kind] || f.def.juice;
@@ -191,6 +193,7 @@ export class Dojo {
       const rim = new T.DirectionalLight(0x63fff4, 2);
       rim.position.set(-6, 2, 4);
       this.scene.add(rim);
+      this.lights={key,rim};
       const shadow = new T.Mesh(new T.PlaneGeometry(60, 24), new T.ShadowMaterial({ opacity: 0.24 }));
       shadow.position.z = -1.2;
       shadow.receiveShadow = true;
@@ -206,6 +209,14 @@ export class Dojo {
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(hero);
     this.observer.observe(stage);
+  }
+  setLooks(profile){
+    this.trailLook=look(profile.trail);this.theme=profile.theme;
+    this.stage.dataset.theme=profile.theme;
+    this.stage.style.backgroundImage="url('./media/"+look(profile.theme).image+".webp')";
+    const [key,rim]={night:[0xffdcac,0x63fff4],cherry:[0xffe1d9,0xff8ab7],snow:[0xe4f4ff,0x83baff],neon:[0xffa4db,0x44f9ff]}[profile.theme];
+    this.lights?.key.color.setHex(key);this.lights?.rim.color.setHex(rim);
+    this.wallDirty=true;
   }
   fuseTip(obj, f) {
     const t = this.models.bombTip || { x: 0, y: 1.4, z: 0 };
@@ -293,7 +304,19 @@ export class Dojo {
     this.pool.get(template).push(obj);
   }
   spawn(f) {
-    const template = f.kind === 'bomb' ? this.models.bomb : f.def.whole;
+    let template = f.kind === 'bomb' ? this.models.bomb : f.def.whole;
+    if(f.boss==='orange' && this.renderer){
+      this.goldModels??=new WeakMap();
+      if(!this.goldModels.has(template)){
+        const gold=template.clone(true);
+        gold.traverse(obj=>{if(obj.isMesh){
+          const tint=m=>{const v=m.clone();v.color?.setHex(0xffcd42);v.emissive?.setHex(0x624711);if('metalness' in v)v.metalness=.48;return v};
+          obj.material=Array.isArray(obj.material)?obj.material.map(tint):tint(obj.material);
+        }});
+        this.goldModels.set(template,gold);
+      }
+      template=this.goldModels.get(template);
+    }
     const obj = this.take(template);
     this.objects.set(f.id, { template, obj, f });
   }
@@ -354,6 +377,9 @@ export class Dojo {
     });
   }
   shatter(f){
+    if(f.boss && f.boss!=='watermelon'){
+      this.split(f,1,0);this.burst(f,juice(f),125);this.lens.splash(juice(f),25);this.shake=.25;return;
+    }
     this.remove(f);
     for(let i=0;i<18;i++){
       const a=i*2.39996, speed=1.7+Math.random()*3.6;
@@ -390,6 +416,7 @@ export class Dojo {
     }
     for (const s of [...this.drops, ...this.stains]) s.life = 0;
     this.trails.clear();
+    this.ripple=null;
     this.lens.clear();
     this.panX=this.panY=0;
     if(this.camera){this.camera.position.set(0,0,16);this.camera.lookAt(0,0,0);this.camera.zoom=1;this.camera.updateProjectionMatrix()}
@@ -486,7 +513,12 @@ export class Dojo {
     for (let i = 0; i < 38; i++) {
       const t = this.worldTime,
         x = (i * 197.33 + t * (3 + (i % 5))) % this.w,
-        y = (i * 133.7 + 12 * Math.sin(t * 0.45 + i)) % this.h;
+        y = (i * 133.7 + 12 * Math.sin(t * 0.45 + i) + (this.theme==='night'?0:t*(this.theme==='neon'?72:16))) % this.h;
+      if(this.theme==='cherry'||this.theme==='snow'){
+        c.fillStyle=this.theme==='cherry'?'#ffb5ce99':'#eaf9ff99';c.beginPath();
+        c.ellipse(x,y,this.theme==='cherry'?3:1.7,1.4,t*.6+i,0,TAU);c.fill();continue;
+      }
+      if(this.theme==='neon'){c.fillStyle=i%2?'#fe8ce663':'#8dfff64d';c.fillRect(x,y,1,8);continue}
       c.fillStyle = 'rgba(255,214,153,' + (0.18 + 0.13 * Math.sin(i + t)) + ')';
       c.fillRect(x, y, 1.7, 1.7);
     }
@@ -536,14 +568,20 @@ export class Dojo {
       if (obj) {
         obj.position.set(f.x, f.y, 0);
         obj.scale.setScalar(f.radius);
-        obj.rotation.order = 'XYZ';
-        obj.rotation.set(0.22, f.angle * 0.8, f.angle);
+        if(f.boss==='pineapple')obj.rotation.set(0,f.angle,Math.sin(f.angle)*.18,'ZYX');
+        else obj.rotation.set(.22,f.angle*.8,f.angle,'XYZ');
       }
       const x = this.px(f.x),
         y = this.py(f.y),
         r = f.radius * p;
       if (!obj) this.ball2d(c, x, y, r, f.kind === 'bomb' ? '#354254' : juice(f));
-      if(f.kind==='boss')cracks(c,x,y,r,f.hits,f.angle);
+      if(f.boss==='watermelon')cracks(c,x,y,r,f.hits,f.angle);
+      if(f.boss==='pineapple'||f.boss==='orange'||f.ember){
+        c.save();c.strokeStyle=f.ember?'#ff792d':'#ffdf66';c.lineWidth=2.4;c.beginPath();
+        if(f.boss==='pineapple'){c.translate(x,y);c.rotate(-Math.sin(f.angle)*.18);c.ellipse(0,-1.77*r,.88*r,.88*r,0,0,TAU)}
+        else c.arc(x,y,r*(1.08+.05*Math.sin(this.time*14)),0,TAU);
+        c.stroke();c.restore();
+      }
       if (glowColor[f.kind]) {
         c.save();
         c.strokeStyle = glowColor[f.kind];
@@ -557,7 +595,7 @@ export class Dojo {
         c.fillStyle = glowColor[f.kind];
         c.font = 'bold 10px monospace';
         c.textAlign = 'center';
-        c.fillText(f.kind.toUpperCase(), x, y - r * 1.4);
+        c.fillText(POWERS[f.kind]?POWERS[f.kind].icon+' '+POWERS[f.kind].name:f.kind.toUpperCase(), x, y - r * 1.4);
       }
       if (f.kind === 'bomb') {
         const tip = this.fuseTip(obj, f),
@@ -634,10 +672,20 @@ export class Dojo {
     const now = performance.now() / 1000,
       project = (x, y) => [this.px(x), this.py(y)],
       width = Math.max(2, p * 0.05);
-    for (const b of this.trails.values()) {
+    if(this.ripple?.life>0){
+      const q=this.ripple;q.life-=wallDt;c.save();c.globalAlpha=Math.max(0,q.life/.38);c.strokeStyle='#a6edff';c.lineWidth=3;c.beginPath();
+      c.arc(this.px(q.x),this.py(q.y),p*(.6+(.38-q.life)*3),0,TAU);c.stroke();c.restore();
+    }
+    for (const [id,b] of this.trails) {
       b.path.prune(now);
       const tip = b.tip && now - b.tip.t < 0.05 ? { x: b.tip.x, y: b.tip.y, t: now } : null;
-      drawRibbon(c, b.path.drawn, now, project, width, b.color, TRAIL_LIFE, tip);
+      const color=this.trailLook?.id!=='steel'&&this.trailLook&&Object.keys(this.powers||{}).length===1?this.trailLook.color:b.color;
+      const paint=projection=>{
+        drawRibbon(c,b.path.drawn,now,projection,width,color,TRAIL_LIFE,tip);
+        if(this.trailLook)accents(c,this.trailLook.id,b.path.drawn,projection,width,now);
+      };
+      paint(project);
+      if(this.powers?.[id]?.double>0)paint((x,y)=>project(x,y+DOUBLE_OFFSET));
       if (this.time - b.seen < 0.3) {
         const x = this.px(b.x),
           y = this.py(b.y);

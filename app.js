@@ -1,4 +1,6 @@
 import { icon } from './icons.js';
+import { loadProfile,saveProfile,levelAt,earn,wardrobe,xpPanel,unlockPanel } from './looks.js';
+import { POWERS,BOSS_NAMES } from './powers.js';
 import { createRoom } from './net.js';
 import { createInput } from './input.js';
 import { createSfx } from './sfx.js';
@@ -21,6 +23,8 @@ pageview('/', 'SLICE');
 const autoBlade=trailer?new TrailerBlade():null;
 let reel=null,replay=null,intro=null;
 const dojo = new Dojo($('showcase'), $('stage'), $('fx'), models);
+const profile=loadProfile();
+dojo.setLooks(profile);
 let modelsReady = false;
 watchModels((next) => {
   models = next;
@@ -118,6 +122,7 @@ function text(tag, value) {
 }
 function openModal(type, kicker, title, lines, actions, closable = true) {
   modal = type;
+  $('dialog-actions').inert=false;
   $('dialog-kicker').textContent = kicker;
   $('dialog-title').textContent = title;
   $('dialog-body').replaceChildren(
@@ -146,6 +151,8 @@ dialog.addEventListener('cancel', (e) => {
   else if (modal === 'results') lobby();
   else closeModal();
 });
+$('looks').onclick = () => openModal('looks','LEVEL '+levelAt(profile.xp),'Looks',
+  [wardrobe(profile,()=>{dojo.setLooks(profile);sfx.play('click')})],[['Done',closeModal]]);
 $('help').onclick = () =>
   openModal(
     'help',
@@ -209,7 +216,8 @@ function start(forceLocal = false) {
   remaining = 3;
   lastTick = 3;
   pointer = null;
-  round = new Round({ mode, players, width: dojo.width, catalog: models.fruits, melon:fallbackMelon, trailer, event: onRound });
+  round = new Round({ mode, players, width: dojo.width, catalog: models.fruits, melon:fallbackMelon, trailer, bossIndex:trailer?0:profile.boss, event: onRound });
+  dojo.powers=round.powers;
   track('round-start-' + mode, 'Round started: ' + MODES[mode]);
   reel=trailer?null:new Highlight();
   for (const p of players) aims.get(p.id)?.settle();
@@ -246,6 +254,7 @@ function lobby() {
   closeModal();
   document.body.classList.remove('timestop');
   round = null;
+  dojo.powers=null;
   reel=null;
   pointer = null;
   phase = 'lobby';
@@ -312,6 +321,7 @@ function results(reason, scores) {
     best = Math.max(high, Number(localStorage.getItem(key)) || 0);
     localStorage.setItem(key, String(best));
   } catch {}
+  const award=earn(profile,Object.values(scores).reduce((sum,n)=>sum+n,0),round.comboXP);
   const title =
     mode === 'duel'
       ? scores[rank[1].id] === high
@@ -328,7 +338,7 @@ function results(reason, scores) {
     'results',
     MODES[mode].toUpperCase() + ' RESULTS',
     title,
-    [reason, ...rows, 'Best combo · ' + cards[rank[0].id].combo + '×', 'Personal best · ' + best + ' pts'],
+    [reason,...rows,'Best combo · '+cards[rank[0].id].combo+'×','Personal best · '+best+' pts',xpPanel(award),...(award.unlocks.length?[unlockPanel(award.unlocks)]:[])],
     [
       ['Play again', () => start(round.players[0].id === local.id)],
       ['Return to lobby', lobby],
@@ -412,8 +422,26 @@ function onRound(event, data) {
       break;
     case 'spawn':
       dojo.spawn(data);
-      if(data.kind==='boss')label('BOSS MELON · 5 HITS','#d5f986');
+      if(data.kind==='boss' && !data.depth){
+        label(BOSS_NAMES[data.boss].toUpperCase(), '#ffdf88');
+        if(!trailer){profile.boss=round.bossIndex;saveProfile(profile)}
+      }
       break;
+    case 'power': {
+      const power=POWERS[data.f.kind];
+      label(power.icon+' '+power.name.toUpperCase(),power.color);break;
+    }
+    case 'blocked':
+      label('CROWN BLOCKED','#ffdf88');dojo.burst(data.f,'#ffdf88',8);break;
+    case 'orangeSplit':
+    case 'orangePop':
+    case 'firePop':
+      dojo.split(data.f,1,0);dojo.burst(data.f,event==='firePop'?'#ff802f':'#ffd457',16);
+      sfx.play('slice');ctx.vibrate(data.playerId,event==='firePop'?35:90);break;
+    case 'shieldPop':
+      dojo.remove(data.f);dojo.ripple={x:data.f.x,y:data.f.y,life:.38};
+      dojo.burst(data.f,POWERS.shield.color,32);sfx.play('ready');ctx.vibrate(data.playerId,95);
+      label('SHIELD POP',POWERS.shield.color);break;
     case 'swing':
       sfx.play('swing',{speed:data.speed});
       break;
@@ -439,7 +467,7 @@ function onRound(event, data) {
       ctx.vibrate(data.playerId, 35);
       if (data.f.kind === 'golden') label('FRENZY!', '#ffd875');
       else if (data.f.kind === 'frozen') label('FROZEN!', '#a2edff');
-      else if (data.critical) label('CRITICAL ×2', '#ffe396');
+      else if (!POWERS[data.f.kind] && data.critical) label('CRITICAL ×2', '#ffe396');
       break;
     case 'combo':
       ctx.vibrate(data.playerId,85);
@@ -487,6 +515,8 @@ function hud(dt) {
     lastHud = clock;
   }
   const effect = [
+    ...round.players.flatMap(p=>Object.entries(POWERS).filter(([k])=>round.powers[p.id][k]>0).map(([k,power])=>
+      (round.players.length>1?p.name+' ':'')+power.icon+' '+power.name+(power.duration?' '+Math.ceil(round.powers[p.id][k])+'s':''))),
     round.freeze > 0 ? 'FROZEN  ' + Math.ceil(round.freeze) + 's' : '',
     round.frenzy > 0 ? 'FRENZY  ' + Math.ceil(round.frenzy) + 's' : '',
   ]
@@ -523,7 +553,7 @@ input.on('home', ({ playerId }) => {
 function button(name) {
   if(phase==='replay'&&name==='A'){endCinema();return}
   if (modal) {
-    if (name === 'A') $('dialog-actions').firstElementChild?.click();
+    if (name === 'A') (dialog.querySelector('.unlock-pop:not([hidden]) button') || $('dialog-actions').firstElementChild)?.click();
     if (name === 'B' && modal !== 'results' && modal !== 'pause') closeModal();
     return;
   }
@@ -578,6 +608,7 @@ function pointerPos(e) {
 // Extends a player's blade and cuts along the very points that will be drawn (the smoothed curve,
 // not the raw samples). `sampleDt` overrides the time per piece when samples share a timestamp.
 function bladeTo(id, p, color, t, sampleDt) {
+  if(round?.powers[id])round.powers[id].tip=p;
   const cuts = dojo.point(id, p, color, true, t);
   for (const [a, b] of cuts) {
     round.segment(id, a, b, b.t, sampleDt !== undefined ? sampleDt / cuts.length : b.t - a.t);
@@ -587,6 +618,7 @@ function bladeTo(id, p, color, t, sampleDt) {
 $('fx').onpointerdown = (e) => {
   if (trailer || phase !== 'play' || round.players[0].id !== local.id || pointer || e.button !== 0) return;
   const p = pointerPos(e);
+  round.powers[local.id].tip=p;
   pointer = { id: e.pointerId };
   $('fx').setPointerCapture(e.pointerId);
   round.lift(local.id);
@@ -609,6 +641,7 @@ $('fx').onpointermove = movePointer;
 function lift(e) {
   if (pointer?.id === e.pointerId) {
     pointer = null;
+    if(round)round.powers[local.id].tip=null;
     round?.lift(local.id);
     dojo.lift(local.id);
   }
@@ -680,8 +713,8 @@ function frame(stamp) {
     const tick = Math.ceil(remaining);
     if (tick !== lastTick) {
       lastTick = tick;
-      label(tick <= 0 ? 'SLICE!' : String(tick));
-      sfx.play('countdown', { go: tick <= 0 });
+      label(tick <= 0 ? 'HAJIME!' : String(tick));
+      sfx.play(tick <= 0 ? 'hajime' : 'countdown');
     }
     if (remaining <= 0) phase = 'play';
   } else if (phase === 'finish') {

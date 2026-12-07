@@ -32,6 +32,20 @@ A fruit earns one point. A critical cut earns two. Three fruits in one continuou
 
 **Time Stop.** Each player has a meter, drawn as a ring around their score in their colour. Every sliced fruit fills it by 1/15 and every combo adds a little more, so it is full after about fifteen fruit. A bomb empties it. When it is full, press A on the phone (Space or the on-screen button when playing on this device) to stop time for three seconds. Fruit, halves, juice, bombs and the round clock freeze, and the screen turns grey-blue. Only the player who stopped time can move. Each fruit they cut is marked with a glowing line but stays whole. When time resumes, every marked fruit bursts at once and scores as one combo: one point per fruit, plus a bonus of three for three fruit and one more for each extra fruit. Touching a frozen bomb still costs the penalty and restarts time at once. From 20 seconds, some waves are crowded: seven or eight fruit packed into one block with bombs hidden between them. In Classic, letting a crowded wave fall costs no life. In `?trailer=1` time stops every 20 seconds over a crowded wave, and the end-of-round replay favours a time stop over any other moment.
 
+## Levels and looks
+
+A completed round earns five XP plus its score and combo bonuses. The shared display keeps one progression profile, including the combined score in Duel. The results bar shows progress toward level 30. Open **Looks** in the lobby to equip an unlocked trail or dojo.
+
+Flame, Ice, Lightning, Sakura petals and Gold unlock at levels 2, 4, 9, 15 and 24. A secret trail unlocks at 30. Cherry Blossom Garden opens at level 6, Snowy Temple at 12 and Neon City at 19.
+
+## Power fruit and bosses
+
+Look for a glowing ring and a power name above the fruit. Double Blade adds a second cutting edge for eight seconds. Magnet draws nearby fruit toward your blade for five seconds. Bomb Shield absorbs your next bomb. Fire Slash ignites nearby fruit for seven seconds, awarding points when they burst. Each player keeps their own powers during Duel.
+
+Arcade rotates its thirty-second boss encounter across rounds. The Giant Watermelon takes five strokes. The Pineapple King also takes five, but its crown blocks a stroke that enters through the leaves. The Golden Orange splits into three, then nine. Cut the small oranges to finish the encounter. The rotation is saved on the shared display.
+
+Each countdown ends with **HAJIME!** and a gong. The game uses the optional local recording at `assets/audio/hajime.mp3`, or requests Japanese speech from the browser when the recording is unavailable.
+
 ## Run and publish
 
 Serve the repository root with a static file server. For example, with Python installed:

@@ -88,8 +88,11 @@ async function main() {
         const t = (performance.now() - begin) / 1000;
         window.dispatchEvent(
           new DeviceMotionEvent('devicemotion', {
-            rotationRate: { gamma: 22 * Math.cos(t * 1.6), beta: 13 * Math.sin(t * 1.6), alpha: 0 },
+            // Sword grip, as the W3C spec labels rotationRate: beta = around the phone's long (y)
+            // axis = turning left/right, alpha = around x = tipping up/down.
+            rotationRate: { beta: 22 * Math.cos(t * 1.6), alpha: 13 * Math.sin(t * 1.6), gamma: 0 },
             acceleration: { x: 0, y: 0, z: 0 },
+            accelerationIncludingGravity: { x: 0, y: 9.81, z: 0 },
           }),
         );
         window.dispatchEvent(
@@ -125,6 +128,7 @@ async function main() {
     assert.ok(metrics.travel > 0.5 && metrics.maxStep < 0.12);
     assert.ok(metrics.fps >= 60);
     assert.match(telemetry, /gyro/);
+    assert.match(telemetry, /grip upright/);
     assert.match(telemetry, /RTT \d+ms/);
     await phone.evaluate(()=>{
       clearInterval(window.sensor);

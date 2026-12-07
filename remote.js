@@ -1,6 +1,6 @@
 ﻿import { Peer } from 'peerjs';
 import { SwingDetector } from './swing.js';
-import {GyroPose,motionChannel,wrapDegrees} from './motion.js';
+import {GyroPose,deviceRates,motionChannel,wrapDegrees} from './motion.js';
 import { validCard, shareButton } from './share.js';
 import { pageview } from './stats.js';
 import { PLAYER_SLOTS, ROOM_PATTERN, CLIENT_ID_PATTERN, onColor, peerId, setStatus } from './shared.js';
@@ -301,7 +301,7 @@ function samplePose(t,yaw,pitch,source){
   const interval=t-lastSensor;
   if(lastSensor!==null && interval>2 && interval<100)period+=(interval-period)*.14;
   lastSensor=t;motionReady=true;motionBadge.hidden=true;
-  latest={type:'motion',source,epoch,t,alpha:(yaw%360+360)%360,beta:pitch,gamma:0,...acceleration,hz:Math.round(1000/period)};
+  latest={type:'motion',source,grip:source==='gyro'?gyro.grip:'tilt',epoch,t,alpha:(yaw%360+360)%360,beta:pitch,gamma:0,...acceleration,hz:Math.round(1000/period)};
 }
 function pump(){
   if(document.hidden)return;
@@ -314,6 +314,11 @@ function pump(){
 let acceleration = { ax: 0, ay: 0, az: 0 };
 const motionBadge = $('rm-motion');
 
+// The page's rotation: tells the gyro which edge of the phone is the screen's right when it lies flat.
+const screenAngle = () => {
+  const a = screen.orientation?.angle ?? window.orientation;
+  return Number.isFinite(a) ? a : 0;
+};
 const vector = (d) => (d && [d.x, d.y, d.z].every(Number.isFinite) ? [d.x, d.y, d.z] : null);
 
 function onMotion(event) {
@@ -324,26 +329,25 @@ function onMotion(event) {
     gravity = gravity ? gravity.map((g, i) => g * 0.92 + raw[i] * 0.08) : raw;
     accel = raw.map((value, i) => value - gravity[i]);
   }
-  const rate = event.rotationRate;
-  const hasRotation = Boolean(rate) && [rate.alpha, rate.beta, rate.gamma].some(Number.isFinite);
+  const rates = deviceRates(event.rotationRate);
+  const hasRotation = rates !== null;
   if (!accel && !hasRotation) return;
   const [ax, ay, az] = accel || [0, 0, 0];
-  const rx = hasRotation ? rate.beta || 0 : 0;
-  const ry = hasRotation ? rate.gamma || 0 : 0;
-  const rz = hasRotation ? rate.alpha || 0 : 0;
+  const [rx, ry, rz] = rates || [0, 0, 0];
 
   // Swings are detected here, on every sample, so a fast peak can never be lost to throttling.
   const swing = detector.push(event.timeStamp, ax, ay, az, rx, ry, rz);
   if (swing) send({ type: 'swing', speed: swing.speed, direction: swing.direction });
 
   acceleration = { ax, ay, az };
-  if(hasRotation && gyro.read({alpha:rz,beta:rx,gamma:ry},event.timeStamp,raw)){
+  if(hasRotation && gyro.read([rx,ry,rz],event.timeStamp,raw,screenAngle())){
     lastGyro=event.timeStamp;
     samplePose(lastGyro,gyro.yaw,gyro.pitch,'gyro');
   }
 }
 
 function onOrientation(event) {
+  gyro.orient(event.beta,event.gamma);
   if(event.absolute || lastGyro!==-Infinity || ![event.alpha,event.beta].every(Number.isFinite))return;
   const old=previousOrientation;
   previousOrientation={alpha:event.alpha,beta:event.beta};

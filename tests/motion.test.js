@@ -5,7 +5,7 @@
 // GyroPose, and the packet it makes is fed to the console's Aim, which places the blade.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { GyroPose, deviceRates, packetAngles } from '../motion.js';
+import { GyroPose, SensorMode, TILT_AFTER, TiltPose, deviceRates, packetAngles } from '../motion.js';
 import { Aim } from '../round.js';
 
 const DEG = Math.PI / 180;
@@ -306,4 +306,47 @@ test('after turning left, tipping the top forward still aims down (turret axes)'
   assert.ok(Math.abs(yaw - 30) < 1.5, 'turned left 30: ' + yaw.toFixed(2));
   assert.ok(Math.abs(pose.pitch + 15) < 1, 'tipped down the full 15: ' + pose.pitch.toFixed(2));
   assert.ok(Math.abs(pose.yaw - yaw) < 1, 'tipping does not turn: ' + (pose.yaw - yaw).toFixed(2));
+});
+
+// A phone without a gyroscope (accelerometer and compass only) aims by tilt, with GyroPose's signs:
+// tipping the top toward the player is up, tipping it left is left, turning left on the compass is left.
+test('no rotation rate for a second: tilt mode aims from gravity and the compass', () => {
+  const mode = new SensorMode();
+  const noGyro = { rotationRate: null }; // what such a phone sends
+  for (let t = 0; t < TILT_AFTER; t += 16) assert.equal(mode.motion(t, deviceRates(noGyro.rotationRate) !== null), null);
+  assert.equal(mode.motion(TILT_AFTER + 16, false), 'tilt');
+
+  // Upright sword grip; gravity as Android reports it, phone turned by `a` deg around its x / z axis.
+  const g = (x, z) => [9.81 * Math.sin(z * DEG), 9.81 * Math.cos(x * DEG) * Math.cos(z * DEG), -9.81 * Math.sin(x * DEG)];
+  const settle = (p, v, t0) => { for (let t = t0; t < t0 + 1000; t += 16) p.read(v, t); return t0 + 1000; };
+  const p = new TiltPose();
+  let t = settle(p, g(0, 0), 0);
+  assert.ok(Math.abs(p.yaw) < 1e-6 && Math.abs(p.pitch) < 1e-6);
+  t = settle(p, g(20, 0), t);
+  assert.ok(Math.abs(p.pitch - 20) < 0.5, 'top toward the player = up: ' + p.pitch);
+  t = settle(p, g(0, 25), t);
+  assert.ok(Math.abs(p.yaw - 25) < 0.5 && Math.abs(p.pitch) < 0.5, 'top tipped left = left (no compass): ' + p.yaw);
+
+  // With a compass, yaw follows the heading instead, without a jump where it appears.
+  const c = new TiltPose();
+  c.orient(10, 90, 0);
+  t = settle(c, g(0, 0), 0);
+  assert.ok(Math.abs(c.yaw) < 1e-6);
+  c.orient(40, 90, 0); // turned 30 degrees left
+  settle(c, g(0, 0), t);
+  assert.ok(Math.abs(c.yaw - 30) < 0.5, 'compass turn left = left: ' + c.yaw);
+});
+
+test('a normal gyro stream never enters tilt mode, and a late gyro takes over for good', () => {
+  const mode = new SensorMode();
+  for (let t = 0; t < 5000; t += 1000 / 60) {
+    // Still at first (all zeros), then moving: both are a rotation rate.
+    const event = { rotationRate: t < 2000 ? { alpha: 0, beta: 0, gamma: 0 } : { alpha: 40, beta: -12, gamma: 3 } };
+    assert.equal(mode.motion(t, deviceRates(event.rotationRate) !== null), 'gyro');
+  }
+  const late = new SensorMode();
+  for (let t = 0; t <= TILT_AFTER + 100; t += 16) late.motion(t, false);
+  assert.equal(late.mode, 'tilt');
+  assert.equal(late.motion(TILT_AFTER + 200, true), 'gyro');
+  assert.equal(late.motion(TILT_AFTER + 216, false), 'gyro', 'a sample without a rate does not go back to tilt');
 });

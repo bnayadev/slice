@@ -134,6 +134,27 @@ function canvas(parent) {
   parent.append(c);
   return c;
 }
+// The game falls back to flat 2D drawing; say why, so the player can switch browsers.
+function noWebGL() {
+  const note = document.createElement('p');
+  note.setAttribute('role', 'alert');
+  note.textContent = "Your browser can't run 3D. Try Chrome.";
+  Object.assign(note.style, {
+    position: 'fixed',
+    left: '50%',
+    bottom: '16px',
+    transform: 'translateX(-50%)',
+    zIndex: 1000,
+    margin: '0',
+    padding: '8px 14px',
+    borderRadius: '8px',
+    background: '#071019eb',
+    color: '#fff',
+    font: '600 15px system-ui, sans-serif',
+    pointerEvents: 'none',
+  });
+  document.body.append(note);
+}
 export class Dojo {
   constructor(hero, stage, fx, models) {
     this.hero = hero;
@@ -169,6 +190,7 @@ export class Dojo {
       });
     } catch {
       this.renderer = null;
+      noWebGL();
     }
     if (this.renderer) {
       const r = this.renderer;

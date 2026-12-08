@@ -1,6 +1,6 @@
 ﻿import { Peer } from 'peerjs';
 import { SwingDetector } from './swing.js';
-import {GyroPose,deviceRates,motionChannel,packetAngles,wrapDegrees} from './motion.js';
+import {GyroPose,SensorMode,TiltPose,deviceRates,motionChannel,packetAngles,wrapDegrees} from './motion.js';
 import { validCard, shareButton } from './share.js';
 import { pageview } from './stats.js';
 import { PLAYER_SLOTS, ROOM_PATTERN, CLIENT_ID_PATTERN, onColor, peerId, setStatus } from './shared.js';
@@ -292,15 +292,16 @@ $('rm-reconnect').addEventListener('click', () => {
 let motionListening = false;
 let motionReady = false;
 let gravity = null;
-const gyro=new GyroPose();
+const gyro=new GyroPose(),tilt=new TiltPose(),sensors=new SensorMode();
+let tiltNote=false,tiltNoted=false;
 let latest=null,previousOrientation=null,lastGyro=-Infinity,lastSensor=null,period=1000/60,lastSent=null,pumpTimer;
 function resetPose(){
-  gyro.reset();latest=null;lastSent=null;previousOrientation=null;lastSensor=null;
+  gyro.reset();tilt.reset();latest=null;lastSent=null;previousOrientation=null;lastSensor=null;
 }
 function samplePose(t,yaw,pitch,source){
   const interval=t-lastSensor;
   if(lastSensor!==null && interval>2 && interval<100)period+=(interval-period)*.14;
-  lastSensor=t;motionReady=true;motionBadge.hidden=true;
+  lastSensor=t;motionReady=true;if(!tiltNote)motionBadge.hidden=true;
   latest={type:'motion',source,grip:source==='gyro'?gyro.grip:'tilt',epoch,t,...packetAngles({yaw,pitch}),gamma:0,...acceleration,hz:Math.round(1000/period)};
 }
 function pump(){
@@ -331,6 +332,7 @@ function onMotion(event) {
   }
   const rates = deviceRates(event.rotationRate);
   const hasRotation = rates !== null;
+  const mode = sensors.motion(event.timeStamp, hasRotation);
   if (!accel && !hasRotation) return;
   const [ax, ay, az] = accel || [0, 0, 0];
   const [rx, ry, rz] = rates || [0, 0, 0];
@@ -343,12 +345,24 @@ function onMotion(event) {
   if(hasRotation && gyro.read([rx,ry,rz],event.timeStamp,raw,screenAngle())){
     lastGyro=event.timeStamp;
     samplePose(lastGyro,gyro.yaw,gyro.pitch,'gyro');
+  } else if(mode==='tilt' && tilt.read(raw,event.timeStamp,screenAngle())){
+    noteTilt();
+    samplePose(event.timeStamp,tilt.yaw,tilt.pitch,'tilt');
   }
+}
+
+// Shown once, when a phone without a gyroscope starts aiming by tilt.
+function noteTilt(){
+  if(tiltNoted)return;
+  tiltNoted=tiltNote=true;
+  showMotionBadge('No gyroscope: tilt mode');
+  setTimeout(()=>{tiltNote=false;if(motionReady)motionBadge.hidden=true},4000);
 }
 
 function onOrientation(event) {
   gyro.orient(event.beta,event.gamma);
-  if(event.absolute || lastGyro!==-Infinity || ![event.alpha,event.beta].every(Number.isFinite))return;
+  if(event.absolute)tilt.orient(event.alpha,event.beta,event.gamma);
+  if(event.absolute || sensors.mode==='tilt' || lastGyro!==-Infinity || ![event.alpha,event.beta].every(Number.isFinite))return;
   const old=previousOrientation;
   previousOrientation={alpha:event.alpha,beta:event.beta};
   if(old){
@@ -357,6 +371,9 @@ function onOrientation(event) {
   }
   samplePose(event.timeStamp,gyro.yaw,gyro.pitch,'relative');
 }
+
+const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const MOTION_HINT = IOS ? 'iPhone: open in Safari, tap Allow.' : 'Android: open in Chrome, allow Motion sensors.';
 
 function showMotionBadge(text) {
   motionBadge.textContent = text;
@@ -386,9 +403,11 @@ async function enableMotion() {
     motionListening = true;
     window.addEventListener('devicemotion', onMotion);
     window.addEventListener('deviceorientation', onOrientation);
+    // Chrome sends the compass only here; tilt mode turns it into yaw.
+    window.addEventListener('deviceorientationabsolute', (e) => tilt.orient(e.alpha, e.beta, e.gamma));
     pump();
   }
-  setTimeout(() => { if (!motionReady) showMotionBadge('No motion detected yet. Move your phone, or tap to retry.'); }, 2500);
+  setTimeout(() => { if (!motionReady) showMotionBadge(MOTION_HINT); }, 2500);
   return true;
 }
 
@@ -409,7 +428,7 @@ async function keepAwake() {
 
 document.addEventListener('visibilitychange', () => {
   clearTimeout(pumpTimer);
-  if (document.hidden){releaseAll();gyro.time=null;lastSensor=null;latest=null}
+  if (document.hidden){releaseAll();gyro.time=tilt.time=null;lastSensor=null;latest=null}
   else if (started){keepAwake();if(motionListening)pump()}
 });
 

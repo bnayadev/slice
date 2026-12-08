@@ -208,6 +208,82 @@ export class GyroPose {
   }
 }
 
+// Which sensor aims the blade. A rotation rate makes it the gyro at once and for good. Tilt mode is
+// only for phones that never report one (accelerometer and compass only, e.g. Galaxy A14): it
+// starts when no rotation rate came in the first TILT_AFTER ms of motion events.
+export const TILT_AFTER = 1000;
+export class SensorMode {
+  constructor() {
+    this.mode = null; // null (deciding), 'tilt' or 'gyro'
+    this.start = null;
+  }
+  motion(t, hasRotation) {
+    if (this.mode === 'gyro' || hasRotation) return (this.mode = 'gyro');
+    if (this.start === null) this.start = t;
+    if (!this.mode && t - this.start >= TILT_AFTER) this.mode = 'tilt';
+    return this.mode;
+  }
+}
+// The heading (deg, counter-clockwise from east) of a device-axes direction, from an absolute
+// deviceorientation (W3C Z-X'-Y'' angles); null when that direction points nearly straight up or down.
+function headingOf([alpha, beta, gamma], v) {
+  const [a, b, g] = [alpha * DEG, beta * DEG, gamma * DEG],
+    [ca, sa, cb, sb, cg, sg] = [Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b), Math.cos(g), Math.sin(g)],
+    east = (ca * cg - sa * sb * sg) * v[0] - cb * sa * v[1] + (cg * sa * sb + ca * sg) * v[2],
+    north = (cg * sa + ca * sb * sg) * v[0] + ca * cb * v[1] + (sa * sg - ca * cg * sb) * v[2];
+  return Math.hypot(east, north) < 0.3 ? null : Math.atan2(north, east) / DEG;
+}
+// Aim without a gyroscope. Gravity, low-passed over 0.1 s, gives the pitch (tip toward or away from
+// the player) and the roll; the compass from an absolute deviceorientation gives the yaw when the
+// phone has one, the roll stands in for it when not (tip the top left = aim left). All are angles
+// from the pose captured at B, with the same signs as GyroPose.
+export class TiltPose {
+  constructor() {
+    this.smooth = null;
+    this.absolute = null;
+    this.reset();
+  }
+  reset() {
+    this.time = null;
+    this.ref = null;
+    this.compass = this.heading0 = null;
+    this.yaw = this.pitch = 0;
+  }
+  orient(alpha, beta, gamma) {
+    if ([alpha, beta, gamma].every(Number.isFinite)) this.absolute = [alpha, beta, gamma];
+  }
+  read(g, t, angle = 0) {
+    if (!g || !g.every(Number.isFinite)) return false;
+    const dt = this.time === null ? 0 : Math.min(0.12, Math.max(0, (t - this.time) / 1000)),
+      k = this.smooth && this.time !== null ? 1 - Math.exp(-dt / 0.1) : 1;
+    this.time = t;
+    this.smooth = k === 1 ? g : add(this.smooth, scale(add(g, scale(this.smooth, -1)), k));
+    const u = unit(this.smooth);
+    if (!u) return false;
+    if (!this.ref) {
+      const r = rightAxis(u, angle);
+      this.ref = { u, r, b: cross(r, u) };
+    }
+    const { u: u0, r, b } = this.ref,
+      // The phone's turn around a device axis, from how far gravity moved around it (opposite sign).
+      about = (axis) => {
+        const p = unit(add(u, scale(axis, -dot(u, axis)))),
+          p0 = unit(add(u0, scale(axis, -dot(u0, axis))));
+        return p && p0 ? -Math.atan2(dot(cross(p0, p), axis), dot(p0, p)) / DEG : 0;
+      };
+    this.pitch = about(r);
+    const h = this.absolute && headingOf(this.absolute, scale(b, -1));
+    if (h !== null && h !== undefined)
+      this.compass = this.compass === null ? h : this.compass + wrapDegrees(h - this.compass) * k;
+    if (this.compass === null) this.yaw = about(b);
+    else {
+      if (this.heading0 === null) this.heading0 = this.compass - this.yaw; // no jump when it appears
+      this.yaw = this.compass - this.heading0;
+    }
+    return true;
+  }
+}
+
 export function validMotion(m) {
   return (
     m?.type === 'motion' &&
@@ -259,7 +335,7 @@ export class MotionStats {
     }
     this.seq = m.seq;
     this.hz = m.hz;
-    this.source = m.source === 'gyro' ? 'gyro' : 'relative';
+    this.source = m.source === 'gyro' || m.source === 'tilt' ? m.source : 'relative';
     // Peer text: only known grip names reach the overlay.
     this.grip = GRIPS.includes(m.grip) ? m.grip : null;
     this.age = this.offset === null ? null : Math.max(0, now - (m.t + this.offset));
